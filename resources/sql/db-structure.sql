@@ -286,7 +286,7 @@ CREATE TABLE IF NOT EXISTS mensagens (
 );
 ALTER TABLE mensagens ALTER COLUMN tipo TYPE VARCHAR(15);
 ALTER TABLE mensagens DROP CONSTRAINT IF EXISTS mensagens_tipo_check;
-ALTER TABLE mensagens ADD CONSTRAINT mensagens_tipo_check CHECK (tipo IN ('ASSISTENCIA', 'SUGESTAO', 'OCORRENCIA'));
+ALTER TABLE mensagens ADD CONSTRAINT mensagens_tipo_check CHECK (tipo IN ('ASSISTENCIA', 'SUGESTAO', 'OCORRENCIA', 'SITE'));
 CREATE INDEX IF NOT EXISTS mensagens_data ON mensagens (criado_em DESC);
 CREATE INDEX IF NOT EXISTS mensagens_autor ON mensagens (autor_id, criado_em DESC);
 
@@ -365,3 +365,7 @@ CREATE INDEX IF NOT EXISTS documentos_tipo ON documentos (tipo_id);
 -- Nenhum documento se apaga: descarta-se. Depois de aceite não se edita, até um administrador o deixar pendente.
 ALTER TABLE documentos ADD COLUMN IF NOT EXISTS situacao VARCHAR(10) NOT NULL DEFAULT 'PENDENTE' CHECK (situacao IN ('PENDENTE', 'ACEITE'));
 ALTER TABLE documentos ADD COLUMN IF NOT EXISTS estado VARCHAR(12) NOT NULL DEFAULT 'ATIVO' CHECK (estado IN ('ATIVO', 'DESCARTADO'));
+
+-- Mensagens do formulário de contactos do site: quem escreve não tem conta, deixa só o nome e o assunto
+ALTER TABLE mensagens ADD COLUMN IF NOT EXISTS contacto_nome VARCHAR(100);
+ALTER TABLE mensagens ADD COLUMN IF NOT EXISTS assunto VARCHAR(150);

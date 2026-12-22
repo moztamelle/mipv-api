@@ -158,6 +158,7 @@ routerAnuncios.delete('/:id', ...adminOnly, wrap(anuncios.remove))
 
 // Mensagens à administração: qualquer pessoa com conta envia; só os administradores as vêem todas
 export const routerMensagens = Router()
+routerMensagens.post('/site', wrap(mensagens.createSite))
 routerMensagens.post('/', authentication, body(schemas.mensagem), wrap(mensagens.create))
 routerMensagens.get('/minhas', authentication, wrap(mensagens.mine))
 routerMensagens.get('/', ...adminOnly, wrap(mensagens.list))

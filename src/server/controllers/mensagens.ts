@@ -3,6 +3,7 @@ import { HandleResponse } from '../authentication/http/http-responses'
 import { sessionUser } from '../authentication/middlewares'
 import db from '../database/connection'
 import { pageParams, paginated } from '../database/pagination'
+import { allowPublicForm } from '../authentication/ip-limits'
 import { audit } from '../utils/audit'
 import { notifyAdmins } from '../utils/notify'
 
@@ -46,6 +47,43 @@ export const create = async (req: Request, res: Response) => {
   return response.created(row)
 }
 
+/** Mensagens do site por hora, de toda a gente: trava uma inundação vinda de muitos endereços. */
+const SITE_MAX_POR_HORA = 30
+
+/** POST /api/mensagens/site { nome, assunto, mensagem } — formulário de contactos do site, sem conta. */
+export const createSite = async (req: Request, res: Response) => {
+  const response = new HandleResponse(req, res)
+  const texto = (v: unknown) => String(v ?? '').trim()
+  const nome = texto(req.body.nome)
+  const assunto = texto(req.body.assunto)
+  const mensagem = texto(req.body.mensagem)
+  // Campo escondido no formulário: só um robô o preenche. Finge que correu bem e não grava.
+  if (texto(req.body.site)) return response.created({ id: 0 })
+
+  const erros: Record<string, string> = {}
+  if (!nome) erros.nome = 'Indique o seu nome.'
+  else if (nome.length > 100) erros.nome = 'O nome pode ter no máximo 100 caracteres.'
+  if (!assunto) erros.assunto = 'Indique o assunto.'
+  else if (assunto.length > 150) erros.assunto = 'O assunto pode ter no máximo 150 caracteres.'
+  if (!mensagem) erros.mensagem = 'Escreva a mensagem.'
+  else if (mensagem.length > 2000) erros.mensagem = 'A mensagem pode ter no máximo 2000 caracteres.'
+  if (Object.keys(erros).length) return response.badRequest(erros)
+
+  const ocupado = 'Recebemos muitas mensagens neste momento. Tente novamente daqui a pouco.'
+  const { count } = await db.one("SELECT count(*)::int FROM mensagens WHERE tipo = 'SITE' AND criado_em > now() - interval '1 hour'")
+  if (count >= SITE_MAX_POR_HORA) return response.personalized(429, 'TOO_MANY_REQUESTS', ocupado)
+  if (!allowPublicForm(req)) return response.personalized(429, 'TOO_MANY_REQUESTS', 'Já enviou várias mensagens. Aguarde um pouco e tente novamente.')
+
+  const row = await db.one(
+    "INSERT INTO mensagens (tipo, texto, contacto_nome, assunto) VALUES ('SITE', $1, $2, $3) RETURNING id",
+    [mensagem, nome, assunto]
+  )
+  await audit(null, 'ENVIAR_MENSAGEM_SITE', 'mensagem', row.id, { nome })
+  // Como nas outras mensagens, nem o assunto nem o texto vão no aviso (aparece no ecrã bloqueado)
+  void notifyAdmins('MENSAGEM', 'Nova mensagem do site', `${nome} enviou uma mensagem pelo site.`, { mensagem_id: String(row.id) })
+  return response.created({ id: row.id })
+}
+
 /** GET /api/mensagens/minhas — o que eu enviei e em que estado está. */
 export const mine = async (req: Request, res: Response) => {
   const { page, limit, offset } = pageParams(req)
@@ -61,7 +99,7 @@ export const mine = async (req: Request, res: Response) => {
 export const list = async (req: Request, res: Response) => {
   const { page, limit, offset } = pageParams(req)
   const rows = await db.any(
-    `SELECT count(*) OVER () AS total_count, m.id, m.tipo, m.texto, m.estado, m.anonima, m.criado_em, m.tratada_em,
+    `SELECT count(*) OVER () AS total_count, m.id, m.tipo, m.texto, m.estado, m.anonima, m.criado_em, m.tratada_em, m.contacto_nome, m.assunto,
        CASE WHEN m.anonima THEN NULL ELSE m.autor_id END AS autor_id, p.nome AS autor, p.foto AS autor_foto, p.telemovel AS autor_telemovel, p.email AS autor_email,
        f.nome AS filial, t.nome AS tratada_por_nome
      FROM mensagens m
@@ -73,7 +111,7 @@ export const list = async (req: Request, res: Response) => {
      ORDER BY m.criado_em DESC, m.id DESC LIMIT $<limit> OFFSET $<offset>`,
     {
       estado: ['NOVA', 'TRATADA'].includes(String(req.query.estado)) ? String(req.query.estado) : '',
-      tipo: Object.keys(TIPOS).includes(String(req.query.tipo)) ? String(req.query.tipo) : '',
+      tipo: [...Object.keys(TIPOS), 'SITE'].includes(String(req.query.tipo)) ? String(req.query.tipo) : '',
       limit,
       offset,
     }
