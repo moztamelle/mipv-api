@@ -27,6 +27,18 @@ export const app = express()
 const trustProxy = process.env.TRUST_PROXY ?? 'loopback'
 app.set('trust proxy', /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy)
 
+// TEMPORÁRIO (diagnóstico no servidor): mostra cada pedido que chega e quando acaba. Retirar depois.
+// Não mostra cabeçalhos: o Authorization leva a palavra-passe.
+app.use((req, res, next) => {
+  const inicio = Date.now()
+  console.log(`[pedido] ${new Date().toISOString()} ${req.method} ${req.originalUrl} de ${req.ip} origem=${req.headers.origin ?? '-'}`)
+  res.on('finish', () => console.log(`[pedido] ${req.method} ${req.originalUrl} -> ${res.statusCode} em ${Date.now() - inicio} ms`))
+  res.on('close', () => {
+    if (!res.writableFinished) console.log(`[pedido] ${req.method} ${req.originalUrl} -> ligação fechada sem resposta`)
+  })
+  next()
+})
+
 app.use(helmet({ contentSecurityPolicy: false, crossOriginResourcePolicy: { policy: 'cross-origin' } }))
 app.use(cors(corsOptions))
 app.use(express.json({ limit: '1mb' }))
