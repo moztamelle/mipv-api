@@ -1,0 +1,207 @@
+import express, { RequestHandler, Router } from 'express'
+import {
+  authentication,
+  optionalAuthentication,
+  requireAdmin,
+  requireServoOrAdmin,
+} from '../authentication/middlewares'
+import validation from '../authentication/validation'
+import * as admin from '../controllers/admin'
+import * as membresia from '../controllers/membresia'
+import { statistics } from '../controllers/estatisticas'
+import * as anuncios from '../controllers/anuncios'
+import * as departamentos from '../controllers/departamentos'
+import * as documentos from '../controllers/documentos'
+import * as eventos from '../controllers/eventos'
+import * as familia from '../controllers/familia'
+import * as filiais from '../controllers/filiais'
+import * as membros from '../controllers/membros'
+import * as mensagens from '../controllers/mensagens'
+import * as multimedia from '../controllers/multimedia'
+import * as notificacoes from '../controllers/notificacoes'
+import * as servicos from '../controllers/servicos'
+import * as utils from '../controllers/utils'
+import db from '../database/connection'
+import { wrap } from '../shared/async-handler'
+import * as schemas from '../shared/schemas'
+import { visorDir } from '../utils/storage/visor'
+import { uploadDocumento, uploadImage } from '../shared/middlewares/upload'
+
+const body = (schema: Parameters<typeof validation.validateRequest>[1]) => validation.validateRequest('body', schema)
+const adminOnly = [authentication, requireAdmin]
+
+/** PUT /api/membros/:id serve para os dois: um tutelado tem outros campos obrigatórios. */
+const validateMembroOuTutelado: RequestHandler = (req, res, next) =>
+  db
+    .oneOrNone('SELECT tipo FROM pessoas WHERE id = $1', [Number(req.params.id) || 0])
+    .then((pessoa) => body(pessoa?.tipo === 'DEPENDENTE' ? schemas.tutelado : schemas.membro)(req, res, next))
+    .catch(next)
+
+// Filiais: a lista activa é pública (registo); a gestão é dos administradores
+export const routerFiliais = Router()
+routerFiliais.get('/', optionalAuthentication, wrap(filiais.list))
+routerFiliais.post('/', ...adminOnly, body(schemas.filial), wrap(filiais.create))
+routerFiliais.put('/:id', ...adminOnly, body(schemas.filial), wrap(filiais.update))
+routerFiliais.delete('/:id', ...adminOnly, wrap(filiais.remove))
+routerFiliais.patch('/:id/estado', ...adminOnly, wrap(filiais.setEstado))
+routerFiliais.post('/:id/transferir', ...adminOnly, wrap(filiais.transferMembers))
+
+export const routerDepartamentos = Router()
+routerDepartamentos.get('/', optionalAuthentication, wrap(departamentos.list))
+routerDepartamentos.get('/:id/servos', ...adminOnly, wrap(departamentos.servos))
+routerDepartamentos.post('/', ...adminOnly, body(schemas.departamento), wrap(departamentos.create))
+routerDepartamentos.put('/:id', ...adminOnly, body(schemas.departamento), wrap(departamentos.update))
+routerDepartamentos.delete('/:id', ...adminOnly, wrap(departamentos.remove))
+routerDepartamentos.patch('/:id/estado', ...adminOnly, wrap(departamentos.setEstado))
+
+export const routerServicos = Router()
+routerServicos.get('/meus', authentication, wrap(servicos.mine))
+routerServicos.post('/', authentication, wrap(servicos.request))
+routerServicos.delete('/:id', authentication, wrap(servicos.withdraw))
+routerServicos.get('/', ...adminOnly, wrap(servicos.list))
+routerServicos.patch('/:id/decidir', ...adminOnly, wrap(servicos.decide))
+routerServicos.post('/atribuir', ...adminOnly, wrap(servicos.assign))
+routerServicos.patch('/:id/terminar', ...adminOnly, wrap(servicos.finish))
+
+export const routerFamilia = Router()
+routerFamilia.use(authentication)
+routerFamilia.get('/', wrap(familia.list))
+routerFamilia.post('/', body(schemas.tutelado), wrap(familia.create))
+routerFamilia.patch('/convites/:id', wrap(familia.answerInvite))
+routerFamilia.delete('/convites/:id', wrap(familia.cancelInvite))
+routerFamilia.put('/:id', body(schemas.tutelado), wrap(familia.update))
+routerFamilia.delete('/:id', wrap(familia.unlink))
+routerFamilia.post('/:id/foto', uploadImage('foto'), wrap(familia.uploadPhoto))
+routerFamilia.delete('/:id/foto', wrap(familia.removePhoto))
+routerFamilia.post('/:id/convite', wrap(familia.invite))
+
+// Prova de Membresia: cada um confirma na app; administradores e servos confirmam quem não a usa
+export const routerMembresia = Router()
+routerMembresia.use(authentication)
+routerMembresia.get('/', wrap(membresia.mine))
+routerMembresia.post('/confirmar', wrap(membresia.confirmMine))
+routerMembresia.get('/pesquisa', requireServoOrAdmin, wrap(membresia.search))
+routerMembresia.get('/resumo', requireAdmin, wrap(membresia.summary))
+routerMembresia.post('/solicitar', requireAdmin, wrap(membresia.request))
+routerMembresia.post('/:id/confirmar', requireServoOrAdmin, wrap(membresia.confirmOther))
+
+// Membros: gestão dos administradores (na app só registar e editar); pesquisa sem conta também para servos
+export const routerMembros = Router()
+routerMembros.get('/sem-conta', authentication, requireServoOrAdmin, wrap(membros.searchWithoutAccount))
+routerMembros.use(...adminOnly)
+routerMembros.get('/', wrap(membros.list))
+routerMembros.get('/duplicados', wrap(membros.duplicates))
+routerMembros.get('/sem-notificacoes', wrap(membros.withoutPush))
+routerMembros.post('/', body(schemas.membro), wrap(membros.create))
+routerMembros.get('/:id', wrap(membros.detail))
+routerMembros.put('/:id', validateMembroOuTutelado, wrap(membros.update))
+routerMembros.patch('/:id/estado', wrap(membros.setEstado))
+routerMembros.post('/:id/tutelados', body(schemas.tutelado), wrap(membros.addTutelado))
+routerMembros.post('/:id/responsaveis', wrap(membros.linkResponsavel))
+routerMembros.post('/:id/converter', wrap(membros.convertToMember))
+routerMembros.post('/:id/foto', uploadImage('foto'), wrap(membros.uploadPhoto))
+routerMembros.post('/:id/ativar-conta', wrap(membros.activateAccount))
+routerMembros.delete('/:id', wrap(membros.deletePermanently))
+
+// Multimédia: pública; a gestão é só no site de administração
+export const routerMultimedia = Router()
+routerMultimedia.get('/', optionalAuthentication, wrap(multimedia.list))
+routerMultimedia.get('/tipos-culto', optionalAuthentication, wrap(multimedia.listTiposCulto))
+routerMultimedia.post('/tipos-culto', ...adminOnly, wrap(multimedia.saveTipoCulto))
+routerMultimedia.put('/tipos-culto/:id', ...adminOnly, wrap(multimedia.saveTipoCulto))
+routerMultimedia.get('/series', wrap(multimedia.listSeries))
+routerMultimedia.post('/series', ...adminOnly, wrap(multimedia.saveSerie))
+routerMultimedia.put('/series/:id', ...adminOnly, wrap(multimedia.saveSerie))
+routerMultimedia.get('/etiquetas', wrap(multimedia.listEtiquetas))
+routerMultimedia.get('/:id/audio', wrap(multimedia.audio))
+routerMultimedia.get('/:id', optionalAuthentication, wrap(multimedia.detail))
+routerMultimedia.post('/', ...adminOnly, wrap(multimedia.create))
+routerMultimedia.put('/:id', ...adminOnly, wrap(multimedia.update))
+routerMultimedia.post('/:id/capa', ...adminOnly, uploadImage('capa'), wrap(multimedia.uploadCapa))
+routerMultimedia.delete('/:id/capa', ...adminOnly, wrap(multimedia.removeCapa))
+routerMultimedia.delete('/:id', ...adminOnly, wrap(multimedia.remove))
+routerMultimedia.patch('/:id/estado', ...adminOnly, wrap(multimedia.setEstado))
+
+// Eventos: públicos; participar exige conta; criar e editar é dos administradores (app e site)
+export const routerEventos = Router()
+routerEventos.get('/', optionalAuthentication, wrap(eventos.list))
+routerEventos.get('/meus', authentication, wrap(eventos.mine))
+routerEventos.get('/responsavel', authentication, wrap(eventos.responsible))
+routerEventos.get('/:id', optionalAuthentication, wrap(eventos.detail))
+routerEventos.post('/', ...adminOnly, wrap(eventos.create))
+routerEventos.put('/:id', ...adminOnly, wrap(eventos.update))
+routerEventos.patch('/:id/estado', ...adminOnly, wrap(eventos.setEstado))
+routerEventos.post('/:id/imagem', ...adminOnly, uploadImage('imagem'), wrap(eventos.uploadImage))
+routerEventos.post('/:id/participar', authentication, wrap(eventos.participate))
+routerEventos.post('/:id/interesse', authentication, wrap(eventos.interest))
+routerEventos.delete('/:id/inscricao', authentication, wrap(eventos.cancel))
+routerEventos.post('/:id/inscrever', authentication, requireServoOrAdmin, body(schemas.pessoaId), wrap(eventos.enrollOther))
+routerEventos.get('/:id/inscritos', authentication, wrap(eventos.inscritos))
+routerEventos.delete('/:id/inscricoes/:inscricaoId', ...adminOnly, wrap(eventos.removeInscription))
+
+export const routerNotificacoes = Router()
+routerNotificacoes.use(authentication)
+routerNotificacoes.get('/', wrap(notificacoes.list))
+routerNotificacoes.get('/nao-lidas', wrap(notificacoes.unreadCount))
+routerNotificacoes.patch('/lidas', wrap(notificacoes.markAllRead))
+routerNotificacoes.patch('/:id/lida', wrap(notificacoes.markRead))
+
+// Anúncios: informativos, sem inscrições (tabela eventos, tipo ANUNCIO)
+export const routerAnuncios = Router()
+routerAnuncios.get('/', optionalAuthentication, wrap(anuncios.list))
+routerAnuncios.get('/:id', optionalAuthentication, wrap(anuncios.detail))
+routerAnuncios.post('/', ...adminOnly, wrap(anuncios.create))
+routerAnuncios.put('/:id', ...adminOnly, wrap(anuncios.update))
+routerAnuncios.patch('/:id/estado', ...adminOnly, wrap(anuncios.setEstado))
+routerAnuncios.post('/:id/imagem', ...adminOnly, uploadImage('imagem'), wrap(anuncios.uploadImage))
+routerAnuncios.delete('/:id', ...adminOnly, wrap(anuncios.remove))
+
+// Mensagens à administração: qualquer pessoa com conta envia; só os administradores as vêem todas
+export const routerMensagens = Router()
+routerMensagens.post('/', authentication, body(schemas.mensagem), wrap(mensagens.create))
+routerMensagens.get('/minhas', authentication, wrap(mensagens.mine))
+routerMensagens.get('/', ...adminOnly, wrap(mensagens.list))
+routerMensagens.patch('/:id/estado', ...adminOnly, wrap(mensagens.setEstado))
+
+// Documentos do ministério: administradores e servos vêem e submetem; os tipos e os estados são dos administradores. Nada se apaga
+export const routerDocumentos = Router()
+routerDocumentos.use(
+  '/visor',
+  express.static(visorDir, {
+    index: false,
+    setHeaders: (res, path) => {
+      if (path.endsWith('.mjs')) res.setHeader('Content-Type', 'text/javascript')
+    },
+  })
+)
+routerDocumentos.get('/:id/ficheiro', wrap(documentos.file))
+routerDocumentos.get('/:id/ver', wrap(documentos.view))
+routerDocumentos.use(authentication, requireServoOrAdmin)
+routerDocumentos.get('/tipos', wrap(documentos.listTipos))
+routerDocumentos.post('/tipos', requireAdmin, wrap(documentos.saveTipo))
+routerDocumentos.put('/tipos/:id', requireAdmin, wrap(documentos.saveTipo))
+routerDocumentos.get('/', wrap(documentos.list))
+routerDocumentos.post('/', uploadDocumento, wrap(documentos.create))
+routerDocumentos.get('/:id', wrap(documentos.detail))
+routerDocumentos.get('/:id/ligacao', wrap(documentos.link))
+routerDocumentos.put('/:id', uploadDocumento, wrap(documentos.update))
+routerDocumentos.patch('/:id/estado', requireAdmin, wrap(documentos.mudarEstado))
+
+export const routerFcm = Router()
+routerFcm.put('/', authentication, wrap(notificacoes.saveToken))
+
+export const routerAdmin = Router()
+routerAdmin.use(...adminOnly)
+routerAdmin.get('/painel', wrap(admin.dashboard))
+routerAdmin.get('/estatisticas', wrap(statistics))
+routerAdmin.get('/administradores', wrap(admin.listAdmins))
+routerAdmin.post('/administradores', body(schemas.pessoaId), wrap(admin.addAdmin))
+routerAdmin.delete('/administradores/:pessoaId', wrap(admin.removeAdmin))
+routerAdmin.patch('/preferencias', wrap(admin.preferences))
+routerAdmin.get('/pedidos-eliminacao', wrap(admin.deletionRequests))
+routerAdmin.patch('/pedidos-eliminacao/:id/recusar', wrap(admin.refuseDeletion))
+routerAdmin.get('/auditoria', wrap(admin.auditLog))
+
+export const routerUtils = Router()
+routerUtils.get('/config', utils.config)
+routerUtils.get('/file/:name', utils.file)

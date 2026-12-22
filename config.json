@@ -1,0 +1,13 @@
+{
+  "appVersion": "1.0",
+  "publicoAlvo": {
+    "jovens": { "idadeMin": 13, "idadeMax": 35 },
+    "criancas": { "idadeMax": 12 }
+  },
+  "contactos": {
+    "whatsapp": "",
+    "telefone": "",
+    "email": "",
+    "facebook": ""
+  }
+}
