@@ -5,9 +5,9 @@ import { sessionUser } from '../authentication/middlewares'
 import db from '../database/connection'
 import { pageParams, paginated } from '../database/pagination'
 
-/** O aviso de um anúncio esconde-se enquanto o anúncio não estiver na app (retirado ou terminado): não abriria nada. */
-const VISIVEL = `(n.tipo <> 'ANUNCIO' OR EXISTS (SELECT 1 FROM eventos e WHERE e.id::text = n.dados->>'anuncio_id'
-  AND e.estado = 'PUBLICADO' AND e.mostrar_ate >= current_date))`
+/** O aviso de uma postagem esconde-se enquanto ela estiver retirada: não abriria nada. */
+const VISIVEL = `(n.tipo <> 'POSTAGEM' OR EXISTS (SELECT 1 FROM postagens p WHERE p.id::text = n.dados->>'postagem_id'
+  AND p.estado = 'PUBLICADO'))`
 
 const countUnread = async (pessoaId: number): Promise<number> =>
   (await db.one(`SELECT count(*)::int FROM notificacoes n WHERE n.pessoa_id = $1 AND NOT n.lida AND ${VISIVEL}`, [pessoaId])).count

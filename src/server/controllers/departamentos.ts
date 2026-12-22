@@ -24,8 +24,7 @@ export const list = async (req: Request, res: Response) => {
     `SELECT d.id, d.nome, d.descricao, d.estado, ${cargos},
        (SELECT count(*)::int FROM servicos s WHERE s.departamento_id = d.id AND s.estado = 'VALIDADO') AS servos
        ${todos ? `, (SELECT count(*)::int FROM servicos s WHERE s.departamento_id = d.id AND s.estado = 'PENDENTE') AS pedidos,
-       (SELECT count(*)::int FROM eventos e WHERE e.departamento_id = d.id AND e.tipo = 'EVENTO') AS eventos,
-       (SELECT count(*)::int FROM eventos e WHERE e.departamento_id = d.id AND e.tipo = 'ANUNCIO') AS anuncios` : ''}
+       (SELECT count(*)::int FROM eventos e WHERE e.departamento_id = d.id AND e.tipo = 'EVENTO') AS eventos` : ''}
      FROM departamentos d
      ${CARGOS.map(({ campo: c }) => `LEFT JOIN pessoas ${c} ON ${c}.id = d.${c}_id`).join(' ')}
      ${todos ? '' : "WHERE d.estado = 'ATIVO'"} ORDER BY d.nome`

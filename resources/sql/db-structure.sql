@@ -259,7 +259,6 @@ CREATE TABLE IF NOT EXISTS notificacoes (
   criado_em TIMESTAMP NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS notificacoes_pessoa ON notificacoes (pessoa_id, criado_em DESC);
-CREATE INDEX IF NOT EXISTS notificacoes_anuncio ON notificacoes ((dados->>'anuncio_id')) WHERE tipo = 'ANUNCIO';
 
 -- Pedidos de eliminação de conta feitos pelo fiel (tratados por um administrador)
 CREATE TABLE IF NOT EXISTS pedidos_eliminacao (
@@ -369,3 +368,45 @@ ALTER TABLE documentos ADD COLUMN IF NOT EXISTS estado VARCHAR(12) NOT NULL DEFA
 -- Mensagens do formulário de contactos do site: quem escreve não tem conta, deixa só o nome e o assunto
 ALTER TABLE mensagens ADD COLUMN IF NOT EXISTS contacto_nome VARCHAR(100);
 ALTER TABLE mensagens ADD COLUMN IF NOT EXISTS assunto VARCHAR(150);
+
+-- Postagens (substituem os anúncios): título, texto, foto de capa e uma galeria de fotos, cada uma com descrição.
+-- Rascunho até se publicar; a primeira publicação avisa todos os membros com conta.
+CREATE TABLE IF NOT EXISTS postagens (
+  id SERIAL PRIMARY KEY,
+  titulo VARCHAR(200) NOT NULL,
+  descricao TEXT NOT NULL,
+  capa VARCHAR(255),
+  estado VARCHAR(10) NOT NULL DEFAULT 'RASCUNHO' CHECK (estado IN ('RASCUNHO', 'PUBLICADO')),
+  publicado_em TIMESTAMP, -- a primeira publicação (ordena o site e a app)
+  avisado_em TIMESTAMP,
+  criado_por INTEGER REFERENCES pessoas (id) ON DELETE SET NULL,
+  criado_em TIMESTAMP NOT NULL DEFAULT now(),
+  anuncio_origem INTEGER UNIQUE -- o anúncio de onde veio, na passagem dos anúncios a postagens
+);
+CREATE INDEX IF NOT EXISTS postagens_publicadas ON postagens (publicado_em DESC) WHERE estado = 'PUBLICADO';
+
+CREATE TABLE IF NOT EXISTS postagem_fotos (
+  id SERIAL PRIMARY KEY,
+  postagem_id INTEGER NOT NULL REFERENCES postagens (id) ON DELETE CASCADE,
+  imagem VARCHAR(255) NOT NULL,
+  descricao VARCHAR(500),
+  ordem INTEGER NOT NULL DEFAULT 0,
+  criado_em TIMESTAMP NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS postagem_fotos_postagem ON postagem_fotos (postagem_id, ordem);
+
+-- Passagem dos anúncios a postagens (só faz alguma coisa enquanto houver anúncios). Os terminados ficam em rascunho.
+INSERT INTO postagens (titulo, descricao, capa, estado, publicado_em, avisado_em, criado_por, criado_em, anuncio_origem)
+SELECT titulo, descricao, imagem, CASE WHEN estado = 'PUBLICADO' THEN 'PUBLICADO' ELSE 'RASCUNHO' END,
+  CASE WHEN estado = 'PUBLICADO' OR avisado_em IS NOT NULL THEN COALESCE(avisado_em, criado_em) END, avisado_em, criado_por, criado_em, id
+FROM eventos WHERE tipo = 'ANUNCIO'
+ON CONFLICT (anuncio_origem) DO NOTHING;
+UPDATE notificacoes n SET tipo = 'POSTAGEM', titulo = regexp_replace(n.titulo, '^Novo anúncio: ', 'Nova postagem: '),
+  dados = jsonb_build_object('postagem_id', p.id::text)
+FROM postagens p WHERE n.tipo = 'ANUNCIO' AND n.dados->>'anuncio_id' = p.anuncio_origem::text;
+UPDATE auditoria a SET entidade = 'postagem', entidade_id = p.id, acao = replace(a.acao, '_ANUNCIO', '_POSTAGEM')
+FROM postagens p WHERE a.entidade = 'anuncio' AND a.entidade_id = p.anuncio_origem;
+DELETE FROM notificacoes WHERE tipo = 'ANUNCIO';
+DELETE FROM eventos WHERE tipo = 'ANUNCIO';
+DROP INDEX IF EXISTS notificacoes_anuncio;
+CREATE INDEX IF NOT EXISTS notificacoes_postagem ON notificacoes ((dados->>'postagem_id')) WHERE tipo = 'POSTAGEM';

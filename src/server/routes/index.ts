@@ -9,7 +9,6 @@ import validation from '../authentication/validation'
 import * as admin from '../controllers/admin'
 import * as membresia from '../controllers/membresia'
 import { statistics } from '../controllers/estatisticas'
-import * as anuncios from '../controllers/anuncios'
 import * as departamentos from '../controllers/departamentos'
 import * as documentos from '../controllers/documentos'
 import * as eventos from '../controllers/eventos'
@@ -18,6 +17,7 @@ import * as filiais from '../controllers/filiais'
 import * as membros from '../controllers/membros'
 import * as mensagens from '../controllers/mensagens'
 import * as multimedia from '../controllers/multimedia'
+import * as postagens from '../controllers/postagens'
 import * as notificacoes from '../controllers/notificacoes'
 import * as servicos from '../controllers/servicos'
 import * as utils from '../controllers/utils'
@@ -146,15 +146,19 @@ routerNotificacoes.get('/nao-lidas', wrap(notificacoes.unreadCount))
 routerNotificacoes.patch('/lidas', wrap(notificacoes.markAllRead))
 routerNotificacoes.patch('/:id/lida', wrap(notificacoes.markRead))
 
-// Anúncios: informativos, sem inscrições (tabela eventos, tipo ANUNCIO)
-export const routerAnuncios = Router()
-routerAnuncios.get('/', optionalAuthentication, wrap(anuncios.list))
-routerAnuncios.get('/:id', optionalAuthentication, wrap(anuncios.detail))
-routerAnuncios.post('/', ...adminOnly, wrap(anuncios.create))
-routerAnuncios.put('/:id', ...adminOnly, wrap(anuncios.update))
-routerAnuncios.patch('/:id/estado', ...adminOnly, wrap(anuncios.setEstado))
-routerAnuncios.post('/:id/imagem', ...adminOnly, uploadImage('imagem'), wrap(anuncios.uploadImage))
-routerAnuncios.delete('/:id', ...adminOnly, wrap(anuncios.remove))
+// Postagens: título, texto, capa e galeria de fotos (substituíram os anúncios)
+export const routerPostagens = Router()
+routerPostagens.get('/', optionalAuthentication, wrap(postagens.list))
+routerPostagens.get('/:id', optionalAuthentication, wrap(postagens.detail))
+routerPostagens.post('/', ...adminOnly, wrap(postagens.create))
+routerPostagens.put('/:id', ...adminOnly, wrap(postagens.update))
+routerPostagens.patch('/:id/estado', ...adminOnly, wrap(postagens.setEstado))
+routerPostagens.post('/:id/capa', ...adminOnly, uploadImage('capa'), wrap(postagens.uploadCapa))
+routerPostagens.post('/:id/fotos', ...adminOnly, uploadImage('foto'), wrap(postagens.addFoto))
+routerPostagens.put('/:id/fotos/ordem', ...adminOnly, wrap(postagens.orderFotos))
+routerPostagens.patch('/:id/fotos/:fotoId', ...adminOnly, wrap(postagens.updateFoto))
+routerPostagens.delete('/:id/fotos/:fotoId', ...adminOnly, wrap(postagens.removeFoto))
+routerPostagens.delete('/:id', ...adminOnly, wrap(postagens.remove))
 
 // Mensagens à administração: qualquer pessoa com conta envia; só os administradores as vêem todas
 export const routerMensagens = Router()

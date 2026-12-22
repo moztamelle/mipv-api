@@ -4,7 +4,7 @@ import helmet from 'helmet'
 import authRouter from './authentication/route'
 import {
   routerAdmin,
-  routerAnuncios,
+  routerPostagens,
   routerDepartamentos,
   routerDocumentos,
   routerEventos,
@@ -41,7 +41,7 @@ app.use('/api/membresia', routerMembresia)
 app.use('/api/membros', routerMembros)
 app.use('/api/mensagens', routerMensagens)
 app.use('/api/multimedia', routerMultimedia)
-app.use('/api/anuncios', routerAnuncios)
+app.use('/api/postagens', routerPostagens)
 app.use('/api/eventos', routerEventos)
 app.use('/api/notificacoes', routerNotificacoes)
 app.use('/api/fcm-tokens', routerFcm)

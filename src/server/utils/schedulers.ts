@@ -55,11 +55,10 @@ export const earlyReminders = async () => {
   await sendReminders('DIA', cedo)
 }
 
-/** Eventos passados ficam "Concluído" e deixam de aceitar inscrições; anúncios terminam depois do dia "mostrar até". */
+/** Eventos passados ficam "Concluído" e deixam de aceitar inscrições. */
 export const concludeEvents = () =>
   db.result(
-    `UPDATE eventos SET estado = 'CONCLUIDO' WHERE estado = 'PUBLICADO'
-       AND CASE tipo WHEN 'ANUNCIO' THEN mostrar_ate < current_date ELSE COALESCE(fim, inicio) < now() END`
+    `UPDATE eventos SET estado = 'CONCLUIDO' WHERE estado = 'PUBLICADO' AND tipo = 'EVENTO' AND COALESCE(fim, inicio) < now()`
   )
 
 /** Tokens de aparelhos sem actividade há 180 dias. */

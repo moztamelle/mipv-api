@@ -11,7 +11,6 @@ const COLUMNS = `f.id, f.nome, f.morada, f.cidade, f.contacto, f.responsavel, f.
 const ADMIN_COLUMNS = `${COLUMNS},
   (SELECT count(*)::int FROM pessoas p WHERE p.filial_id = f.id) AS pessoas,
   (SELECT count(*)::int FROM eventos e WHERE e.filial_id = f.id AND e.tipo = 'EVENTO') AS eventos,
-  (SELECT count(*)::int FROM eventos e WHERE e.filial_id = f.id AND e.tipo = 'ANUNCIO') AS anuncios,
   (SELECT count(*)::int FROM multimedia m WHERE m.filial_id = f.id) AS conteudos`
 
 /** GET /api/filiais — activas (públicas, para o registo). ?todas=1 inclui as inactivas (admin). */
