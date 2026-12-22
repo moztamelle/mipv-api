@@ -2,11 +2,14 @@ import { NextFunction, Request, Response } from 'express'
 import multer from 'multer'
 import { HandleResponse } from '../../authentication/http/http-responses'
 
-/** Uma imagem (JPG/PNG/WebP) até 5 MB, em memória, no campo indicado. */
+/**
+ * Uma imagem (JPG/PNG/WebP), em memória, no campo indicado. O site e a app já a enviam reduzida a 500 KB;
+ * o limite de 20 MB só trava envios abusivos (e versões antigas da app).
+ */
 export const uploadImage = (field: string) => {
   const handler = multer({
     storage: multer.memoryStorage(),
-    limits: { fileSize: 5 * 1024 * 1024 },
+    limits: { fileSize: 20 * 1024 * 1024 },
     fileFilter: (_req, file, cb) => cb(null, /^image\/(jpeg|png|webp)$/.test(file.mimetype)),
   }).single(field)
 
@@ -15,7 +18,7 @@ export const uploadImage = (field: string) => {
       if (error) {
         const tooBig = (error as { code?: string }).code === 'LIMIT_FILE_SIZE'
         return new HandleResponse(req, res).badRequest(
-          tooBig ? 'A imagem pode ter no máximo 5 MB.' : 'Não foi possível ler a imagem.'
+          tooBig ? 'A imagem é demasiado grande.' : 'Não foi possível ler a imagem.'
         )
       }
       next()
