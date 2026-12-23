@@ -35,7 +35,7 @@ const myInscription = (eventoId: number, pessoaId: number) =>
   )
 
 /**
- * GET /api/eventos — público. ?periodo=proximos (por omissão) | passados; filial_id; publico_alvo.
+ * GET /api/eventos — com sessão. ?periodo=proximos (por omissão) | passados; filial_id; publico_alvo.
  * Os administradores vêem também rascunhos e cancelados com ?estado= (TODOS: todos os estados).
  */
 export const list = async (req: Request, res: Response) => {
@@ -75,7 +75,7 @@ export const list = async (req: Request, res: Response) => {
   return new HandleResponse(req, res).sucess({ ...result, data: result.data.map((e: any) => hideResponsaveis(withAvailability(e), res.locals.user)) })
 }
 
-/** GET /api/eventos/:id — público; com sessão inclui a minha inscrição. */
+/** GET /api/eventos/:id — com sessão; inclui a minha inscrição. */
 export const detail = async (req: Request, res: Response) => {
   const response = new HandleResponse(req, res)
   const evento = await findEvento(Number(req.params.id))
