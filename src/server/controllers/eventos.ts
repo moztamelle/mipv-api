@@ -10,7 +10,9 @@ import {
   findEvento,
   inscritosIds,
   OCUPADAS_SQL,
+  eServo,
   publicoAlvoIds,
+  visivelSql,
   withAvailability,
 } from '../database/queries/eventos'
 import pessoaDB from '../database/queries/pessoas'
@@ -56,6 +58,7 @@ export const list = async (req: Request, res: Response) => {
        AND ($<todos> OR ${passados ? 'COALESCE(e.fim, e.inicio) < now()' : 'COALESCE(e.fim, e.inicio) >= now()'})
        AND ($<filial_id> = 0 OR e.filial_id = $<filial_id> OR e.filial_id IS NULL)
        AND ($<publico> = '' OR e.publico_alvo = $<publico>)
+       AND ${visivelSql(res.locals.user)}
      ORDER BY e.inicio ${passados || tudo ? 'DESC' : 'ASC'}, e.id
      LIMIT $<limit> OFFSET $<offset>`,
     {
@@ -77,7 +80,8 @@ export const detail = async (req: Request, res: Response) => {
   const response = new HandleResponse(req, res)
   const evento = await findEvento(Number(req.params.id))
   const user = res.locals.user as SessionUser | undefined
-  if (!evento || (evento.estado === 'RASCUNHO' && user?.papel !== 'ADMIN')) {
+  // Os eventos só para quem serve não existem para os outros
+  if (!evento || (evento.estado === 'RASCUNHO' && user?.papel !== 'ADMIN') || (evento.apenas_servos && !(user?.papel === 'ADMIN' || user?.e_servo))) {
     return response.notFound('Evento não encontrado.')
   }
   return response.sucess({
@@ -134,6 +138,8 @@ const validate = (body: any): Record<string, string> | null => {
   return Object.keys(errors).length ? errors : null
 }
 
+const apenasServos = (body: any) => body.apenas_servos === true || body.apenas_servos === 'true'
+
 const fields = (body: any) => ({
   titulo: String(body.titulo).trim(),
   descricao: String(body.descricao).trim(),
@@ -146,7 +152,9 @@ const fields = (body: any) => ({
   departamento_id: Number(body.departamento_id),
   vagas: body.vagas ? Number(body.vagas) : null,
   prazo_inscricao: toLocalTimestamp(body.prazo_inscricao),
-  permite_tutelados: body.permite_tutelados === true || body.permite_tutelados === 'true',
+  apenas_servos: apenasServos(body),
+  // Num evento só para quem serve não há tutelados (não servem)
+  permite_tutelados: !apenasServos(body) && (body.permite_tutelados === true || body.permite_tutelados === 'true'),
   responsavel_contacto: body.responsavel_contacto || null,
 })
 
@@ -213,9 +221,9 @@ export const create = async (req: Request, res: Response) => {
   const row = await db.tx(async (t) => {
     const created = await t.one(
       `INSERT INTO eventos (titulo, descricao, inicio, fim, filial_id, local, link_online, publico_alvo, departamento_id,
-         vagas, prazo_inscricao, permite_tutelados, responsavel_contacto, estado, criado_por)
+         vagas, prazo_inscricao, permite_tutelados, responsavel_contacto, apenas_servos, estado, criado_por)
        VALUES ($<titulo>, $<descricao>, $<inicio>, $<fim>, $<filial_id>, $<local>, $<link_online>, $<publico_alvo>,
-         $<departamento_id>, $<vagas>, $<prazo_inscricao>, $<permite_tutelados>, $<responsavel_contacto>, $<estado>, $<criado_por>)
+         $<departamento_id>, $<vagas>, $<prazo_inscricao>, $<permite_tutelados>, $<responsavel_contacto>, $<apenas_servos>, $<estado>, $<criado_por>)
        RETURNING id`,
       { ...fields(req.body), estado, criado_por: user.pessoa_id }
     )
@@ -248,7 +256,7 @@ export const update = async (req: Request, res: Response) => {
       `UPDATE eventos SET titulo = $<titulo>, descricao = $<descricao>, inicio = $<inicio>, fim = $<fim>,
          filial_id = $<filial_id>, local = $<local>, link_online = $<link_online>, publico_alvo = $<publico_alvo>,
          departamento_id = $<departamento_id>, vagas = $<vagas>, prazo_inscricao = $<prazo_inscricao>,
-         permite_tutelados = $<permite_tutelados>, responsavel_contacto = $<responsavel_contacto>
+         permite_tutelados = $<permite_tutelados>, responsavel_contacto = $<responsavel_contacto>, apenas_servos = $<apenas_servos>
        WHERE id = $<id>`,
       { ...data, id }
     )
@@ -366,6 +374,11 @@ const inscrever = async (
           ? 'As manifestações de interesse para este evento já encerraram.'
           : 'Este evento já não aceita inscrições.'
     )
+  }
+
+  // Só para quem serve: nem interesse nem participação de quem não serve
+  if (evento.apenas_servos && !(await eServo(pessoaId, t))) {
+    throw new InscricaoError('Este evento é só para quem serve na igreja.', HTTP_STATUS.FORBIDDEN, 403)
   }
 
   const unique = [...new Set(tutelados.map(Number).filter(Boolean))]

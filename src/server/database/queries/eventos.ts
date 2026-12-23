@@ -10,7 +10,7 @@ export const OCUPADAS_SQL = `(SELECT count(*) FROM inscricoes i WHERE i.evento_i
 
 export const EVENTO_COLUMNS = `e.id, e.titulo, e.descricao, e.inicio, e.fim, e.filial_id, f.nome AS filial, e.local,
   e.link_online, e.imagem, e.publico_alvo, e.departamento_id, d.nome AS departamento, e.vagas, e.prazo_inscricao,
-  e.permite_tutelados, e.responsavel_contacto, e.estado, e.criado_por, e.criado_em,
+  e.permite_tutelados, e.responsavel_contacto, e.apenas_servos, e.estado, e.criado_por, e.criado_em,
   (${OCUPADAS_SQL})::int AS ocupadas,
   (SELECT count(*) FROM inscricoes i WHERE i.evento_id = e.id AND i.estado = 'INTERESSADO')::int AS interessados,
   COALESCE((SELECT json_agg(json_build_object('id', r.id, 'nome', r.nome, 'foto', r.foto) ORDER BY r.nome)
@@ -32,6 +32,16 @@ export const withAvailability = <T extends { vagas: number | null; ocupadas: num
   return { ...e, vagas_restantes: restantes, lotado: restantes === 0, inscricoes_abertas: aberto }
 }
 
+/** Pode ver os eventos só para quem serve: administradores e quem tem um serviço validado. */
+export const vePorServir = (user?: { papel: string; e_servo: boolean } | null) => !!user && (user.papel === 'ADMIN' || user.e_servo)
+
+/** Condição SQL: o evento é para todos, ou quem pede pode ver os que são só para quem serve. */
+export const visivelSql = (user?: { papel: string; e_servo: boolean } | null) => (vePorServir(user) ? 'TRUE' : 'NOT e.apenas_servos')
+
+/** A pessoa serve na igreja (serviço validado num departamento). */
+export const eServo = async (pessoaId: number, t: Conn = db) =>
+  !!(await t.oneOrNone("SELECT 1 FROM servicos WHERE pessoa_id = $1 AND estado = 'VALIDADO' LIMIT 1", [pessoaId]))
+
 export const findEvento = (id: number, t: Conn = db) =>
   t.oneOrNone(`SELECT ${EVENTO_COLUMNS} ${EVENTO_FROM} WHERE e.id = $1 AND e.tipo = 'EVENTO'`, [id])
 
@@ -43,6 +53,7 @@ export const publicoAlvoIds = async (evento: {
   publico_alvo: string
   filial_id: number | null
   departamento_id: number | null
+  apenas_servos?: boolean
 }): Promise<number[]> => {
   const { jovens, criancas } = getAppConfig().publicoAlvo
   const filial = `($<filial_id>::int IS NULL OR p.filial_id = $<filial_id>)`
@@ -75,6 +86,8 @@ export const publicoAlvoIds = async (evento: {
     default:
       sql = base
   }
+  // Evento só para quem serve: só se avisa quem tem um serviço validado
+  if (evento.apenas_servos) sql += ` AND EXISTS (SELECT 1 FROM servicos sv WHERE sv.pessoa_id = p.id AND sv.estado = 'VALIDADO')`
   const rows = await db.any<{ id: number }>(sql, {
     filial_id: evento.filial_id,
     departamento_id: evento.departamento_id,

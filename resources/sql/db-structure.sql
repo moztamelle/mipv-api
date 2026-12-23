@@ -410,3 +410,6 @@ DELETE FROM notificacoes WHERE tipo = 'ANUNCIO';
 DELETE FROM eventos WHERE tipo = 'ANUNCIO';
 DROP INDEX IF EXISTS notificacoes_anuncio;
 CREATE INDEX IF NOT EXISTS notificacoes_postagem ON notificacoes ((dados->>'postagem_id')) WHERE tipo = 'POSTAGEM';
+
+-- Evento só para quem serve na igreja (serviço validado num departamento): os outros não o vêem nem se inscrevem
+ALTER TABLE eventos ADD COLUMN IF NOT EXISTS apenas_servos BOOLEAN NOT NULL DEFAULT FALSE;
