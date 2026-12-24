@@ -9,7 +9,10 @@ export const filial = object({
     .test('passado', 'A data de fundação não pode ser no futuro.', (v) => !v || new Date(v) <= new Date()),
 })
 
-export const departamento = object({ nome: string().trim().required('Indique o nome do departamento.') })
+export const departamento = object({
+  nome: string().trim().required('Indique o nome.'),
+  tipo: string().oneOf(['DEPARTAMENTO', 'MINISTERIO', 'ORGAO'], 'Escolha se é departamento, ministério ou órgão.').default('DEPARTAMENTO'),
+})
 
 export const tutelado = object({
   name: string().trim().required('Indique o nome completo do tutelado.'),

@@ -413,3 +413,13 @@ CREATE INDEX IF NOT EXISTS notificacoes_postagem ON notificacoes ((dados->>'post
 
 -- Evento só para quem serve na igreja (serviço validado num departamento): os outros não o vêem nem se inscrevem
 ALTER TABLE eventos ADD COLUMN IF NOT EXISTS apenas_servos BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- Departamentos, ministérios e órgãos vivem na mesma tabela: só muda o tipo.
+-- Em todos se pode servir, ter cargos e organizar eventos.
+ALTER TABLE departamentos ADD COLUMN IF NOT EXISTS tipo VARCHAR(12) NOT NULL DEFAULT 'DEPARTAMENTO';
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'departamentos_tipo_check') THEN
+    ALTER TABLE departamentos ADD CONSTRAINT departamentos_tipo_check CHECK (tipo IN ('DEPARTAMENTO', 'MINISTERIO', 'ORGAO'));
+  END IF;
+END $$;
+

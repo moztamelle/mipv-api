@@ -5,9 +5,10 @@ import db from '../database/connection'
 import { pageParams, paginated } from '../database/pagination'
 import { audit } from '../utils/audit'
 import { notifyAdmins, notifyPessoas } from '../utils/notify'
+import { nomeTipo } from './departamentos'
 
 const SELECT = `SELECT s.id, s.pessoa_id, p.nome, p.foto, p.filial_id, f.nome AS filial, s.departamento_id,
-    d.nome AS departamento, s.estado, s.pedido_em, s.decidido_em, s.nota, s.decidido_por, a.nome AS decidido_por_nome,
+    d.nome AS departamento, d.tipo AS departamento_tipo, s.estado, s.pedido_em, s.decidido_em, s.nota, s.decidido_por, a.nome AS decidido_por_nome,
     (c.id IS NOT NULL) AS tem_conta
   FROM servicos s
   JOIN pessoas p ON p.id = s.pessoa_id
@@ -27,10 +28,10 @@ export const request = async (req: Request, res: Response) => {
   const response = new HandleResponse(req, res)
   const user = sessionUser(res)
   const ids: number[] = Array.isArray(req.body.departamento_ids) ? req.body.departamento_ids.map(Number) : []
-  if (ids.length === 0) return response.badRequest({ departamento_ids: 'Escolha pelo menos um departamento.' })
+  if (ids.length === 0) return response.badRequest({ departamento_ids: 'Escolha pelo menos um departamento, ministério ou órgão.' })
 
   const deps = await db.any("SELECT id, nome FROM departamentos WHERE id IN ($1:csv) AND estado = 'ATIVO'", [ids])
-  if (deps.length !== new Set(ids).size) return response.badRequest('Um dos departamentos escolhidos não existe.')
+  if (deps.length !== new Set(ids).size) return response.badRequest('Um dos departamentos, ministérios ou órgãos escolhidos não existe.')
 
   const created = await db.any(
     `INSERT INTO servicos (pessoa_id, departamento_id)
@@ -101,15 +102,15 @@ export const decide = async (req: Request, res: Response) => {
     [req.params.id, estado, req.body.nota ? String(req.body.nota) : null, user.pessoa_id]
   )
   if (!row) return response.badRequest('Este pedido não existe ou já foi decidido.')
-  const dep = await db.one('SELECT nome FROM departamentos WHERE id = $1', [row.departamento_id])
+  const dep = await db.one('SELECT nome, tipo FROM departamentos WHERE id = $1', [row.departamento_id])
   await audit(user.pessoa_id, estado === 'VALIDADO' ? 'VALIDAR_SERVICO' : 'REJEITAR_SERVICO', 'servico', row.id)
   void notifyPessoas(
     [row.pessoa_id],
     'SERVICO_DECIDIDO',
     estado === 'VALIDADO' ? 'Serviço validado' : 'Pedido de serviço não confirmado',
     estado === 'VALIDADO'
-      ? `O seu serviço no departamento ${dep.nome} foi validado.`
-      : `O seu pedido para o departamento ${dep.nome} não foi confirmado.${row.nota ? ` Nota: ${row.nota}` : ''}`
+      ? `O seu serviço no ${nomeTipo(dep.tipo)} ${dep.nome} foi validado.`
+      : `O seu pedido para o ${nomeTipo(dep.tipo)} ${dep.nome} não foi confirmado.${row.nota ? ` Nota: ${row.nota}` : ''}`
   )
   return response.sucess(row)
 }
