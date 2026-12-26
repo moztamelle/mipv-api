@@ -29,3 +29,15 @@ FROM (SELECT DISTINCT ON (rf.dependente_id) rf.dependente_id, p.filial_id
       FROM relacoes_familiares rf JOIN pessoas p ON p.id = rf.responsavel_id
       WHERE rf.confirmada ORDER BY rf.dependente_id, rf.id) r
 WHERE d.id = r.dependente_id AND d.tipo = 'DEPENDENTE' AND d.filial_id IS DISTINCT FROM r.filial_id;
+
+-- Perfis de acesso: os administradores que já existiam podiam tudo, por isso ficam administradores gerais.
+-- Daqui em diante a base de dados não aceita um administrador sem perfil, nem um fiel com perfil.
+INSERT INTO perfis_acesso (nome, descricao, geral)
+SELECT 'Administrador geral', 'Pode ver e fazer tudo, e gere os perfis de acesso.', TRUE
+WHERE NOT EXISTS (SELECT 1 FROM perfis_acesso WHERE geral);
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'contas_perfil_do_papel') THEN
+    UPDATE contas SET perfil_id = (SELECT id FROM perfis_acesso WHERE geral) WHERE papel = 'ADMIN' AND perfil_id IS NULL;
+    ALTER TABLE contas ADD CONSTRAINT contas_perfil_do_papel CHECK ((papel = 'ADMIN') = (perfil_id IS NOT NULL));
+  END IF;
+END $$;

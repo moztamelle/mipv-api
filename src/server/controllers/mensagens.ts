@@ -38,6 +38,7 @@ export const create = async (req: Request, res: Response) => {
   await audit(anonima ? null : user.pessoa_id, TIPOS[tipo].acao, 'mensagem', row.id, anonima ? { anonima: true } : undefined)
   // O texto não vai no aviso: uma mensagem pode ser delicada e os avisos aparecem no ecrã bloqueado
   void notifyAdmins(
+    'mensagens.ver',
     'MENSAGEM',
     TIPOS[tipo].titulo,
     `${anonima ? 'Alguém, de forma anónima,' : user.nome} ${TIPOS[tipo].frase}.`,
@@ -80,7 +81,7 @@ export const createSite = async (req: Request, res: Response) => {
   )
   await audit(null, 'ENVIAR_MENSAGEM_SITE', 'mensagem', row.id, { nome })
   // Como nas outras mensagens, nem o assunto nem o texto vão no aviso (aparece no ecrã bloqueado)
-  void notifyAdmins('MENSAGEM', 'Nova mensagem do site', `${nome} enviou uma mensagem pelo site.`, { mensagem_id: String(row.id) })
+  void notifyAdmins('mensagens.ver', 'MENSAGEM', 'Nova mensagem do site', `${nome} enviou uma mensagem pelo site.`, { mensagem_id: String(row.id) })
   return response.created({ id: row.id })
 }
 

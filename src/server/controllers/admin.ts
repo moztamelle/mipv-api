@@ -4,12 +4,16 @@ import { sessionUser } from '../authentication/middlewares'
 import db from '../database/connection'
 import { pageParams, paginated } from '../database/pagination'
 import { EVENTO_COLUMNS, EVENTO_FROM, withAvailability } from '../database/queries/eventos'
+import perfisDB, { alcanca, type Perfil } from '../database/queries/perfis'
+import type { SessionUser } from '../types'
 import { audit } from '../utils/audit'
 import { notifyPessoas } from '../utils/notify'
+import { type Permissao, pode } from '../utils/permissoes'
 import { isLastAdmin } from './membros'
 
-/** GET /api/admin/painel — resumo para o painel do site. */
+/** GET /api/admin/painel — resumo para o painel do site: só os números dos módulos que o perfil deixa ver. */
 export const dashboard = async (req: Request, res: Response) => {
+  const user = sessionUser(res)
   const totais = await db.one(
     `SELECT
        (SELECT count(*) FROM pessoas p WHERE p.tipo = 'MEMBRO' AND p.estado = 'ATIVO'
@@ -21,53 +25,121 @@ export const dashboard = async (req: Request, res: Response) => {
        (SELECT count(*) FROM mensagens WHERE estado = 'NOVA')::int AS mensagens_novas,
        (SELECT count(*) FROM multimedia WHERE estado = 'PUBLICADO')::int AS multimedia`
   )
-  const proximosEventos = await db.any(
-    `SELECT ${EVENTO_COLUMNS} ${EVENTO_FROM}
-     WHERE e.tipo = 'EVENTO' AND e.estado = 'PUBLICADO' AND e.inicio >= now() ORDER BY e.inicio LIMIT 5`
-  )
+  const visiveis = Object.entries(totais).filter(([total]) => pode(user, PERMISSAO_DO_TOTAL[total]))
+  const proximosEventos = pode(user, 'eventos.ver')
+    ? await db.any(
+        `SELECT ${EVENTO_COLUMNS} ${EVENTO_FROM}
+         WHERE e.tipo = 'EVENTO' AND e.estado = 'PUBLICADO' AND e.inicio >= now() ORDER BY e.inicio LIMIT 5`
+      )
+    : []
   return new HandleResponse(req, res).sucess({
-    totais,
+    totais: Object.fromEntries(visiveis),
     proximos_eventos: proximosEventos.map(withAvailability),
   })
 }
 
-/** GET /api/admin/administradores */
+const PERMISSAO_DO_TOTAL: Record<string, Permissao> = {
+  membros: 'membros.ver',
+  contas_pendentes: 'membros.ver',
+  com_conta: 'membros.ver',
+  pedidos_servico: 'servicos.ver',
+  pedidos_eliminacao: 'eliminacoes.gerir',
+  mensagens_novas: 'mensagens.ver',
+  multimedia: 'multimedia.ver',
+}
+
+/** GET /api/admin/administradores — editavel: se quem pede lhe pode mudar o perfil ou retirar. */
 export const listAdmins = async (req: Request, res: Response) => {
+  const user = sessionUser(res)
   const rows = await db.any(
-    `SELECT p.id, p.nome, p.foto, c.login, c.ultimo_acesso, c.notificar_inscricoes,
+    `SELECT p.id, p.nome, p.foto, c.login, c.ultimo_acesso, c.perfil_id,
        (c.status = 'CONFIRMADA' AND p.estado = 'ATIVO') AS activo
      FROM contas c JOIN pessoas p ON p.id = c.pessoa_id WHERE c.papel = 'ADMIN' ORDER BY p.nome, p.id`
   )
-  const activos = rows.filter((a) => a.activo)
-  return new HandleResponse(req, res).sucess(rows.map((a) => ({ ...a, unico: a.activo && activos.length === 1 })))
+  const perfis = new Map((await perfisDB.list()).map((p) => [p.id, p]))
+  const gerais = rows.filter((a) => a.activo && perfis.get(a.perfil_id)?.geral)
+  return new HandleResponse(req, res).sucess(
+    rows.map((a) => {
+      const perfil = perfis.get(a.perfil_id) ?? null
+      return {
+        ...a,
+        perfil: perfil?.nome ?? null,
+        geral: !!perfil?.geral,
+        unico: gerais.length === 1 && gerais[0].id === a.id,
+        editavel: alcanca(user, perfil),
+      }
+    })
+  )
 }
 
-/** POST /api/admin/administradores { pessoa_id } — qualquer administrador pode tornar um membro (com conta) administrador. */
+const PERFIL_INVALIDO = 'Escolha um perfil de acesso activo.'
+const PERFIL_ACIMA = 'Só pode dar perfis com permissões iguais ou menores do que as suas.'
+const ADMIN_ACIMA = 'Este administrador tem mais permissões do que as suas.'
+
+/** Lê o perfil pedido e confirma que quem pede o pode dar. */
+const lerPerfil = async (req: Request, res: Response): Promise<{ perfil: Perfil } | { erro: Response }> => {
+  const response = new HandleResponse(req, res)
+  const perfil = await perfisDB.findById(Number(req.body.perfil_id) || 0)
+  if (!perfil?.ativo) return { erro: response.badRequest({ perfil_id: PERFIL_INVALIDO }) }
+  if (!alcanca(sessionUser(res), perfil)) return { erro: response.forbidden(PERFIL_ACIMA) }
+  return { perfil }
+}
+
+/** POST /api/admin/administradores { pessoa_id, perfil_id } — torna administrador um membro com conta. */
 export const addAdmin = async (req: Request, res: Response) => {
   const response = new HandleResponse(req, res)
+  const lido = await lerPerfil(req, res)
+  if ('erro' in lido) return lido.erro
+  const { perfil } = lido
+  // Só fiéis: mudar o perfil de quem já é administrador tem as suas próprias verificações (setPerfil)
   const row = await db.oneOrNone(
-    `UPDATE contas c SET papel = 'ADMIN' FROM pessoas p
-     WHERE c.pessoa_id = p.id AND p.id = $1 AND c.status = 'CONFIRMADA' AND p.estado = 'ATIVO' RETURNING p.id, p.nome`,
-    [req.body.pessoa_id]
+    `UPDATE contas c SET papel = 'ADMIN', perfil_id = $2 FROM pessoas p
+     WHERE c.pessoa_id = p.id AND p.id = $1 AND c.papel = 'FIEL' AND c.status = 'CONFIRMADA' AND p.estado = 'ATIVO' RETURNING p.id, p.nome`,
+    [req.body.pessoa_id, perfil.id]
   )
-  if (!row) return response.badRequest('Só um membro com conta activa pode ser administrador.')
-  await audit(sessionUser(res).pessoa_id, 'ADICIONAR_ADMIN', 'pessoa', row.id)
-  void notifyPessoas([row.id], 'ADMIN', 'É administrador', 'Passou a ser administrador da plataforma da igreja.')
+  if (!row) return response.badRequest('Só um membro com conta activa, e que ainda não seja administrador, pode ser adicionado.')
+  await audit(sessionUser(res).pessoa_id, 'ADICIONAR_ADMIN', 'pessoa', row.id, { perfil: perfil.nome })
+  void notifyPessoas([row.id], 'ADMIN', 'É administrador', `Passou a ser administrador da plataforma da igreja, com o perfil “${perfil.nome}”.`)
   return response.created(row)
 }
 
-/** DELETE /api/admin/administradores/:pessoaId — o sistema não deixa retirar o último administrador. */
+/**
+ * Muda a conta de um administrador (perfil novo, ou null para o retirar), um de cada vez: dois ao mesmo tempo
+ * não podem deixar a igreja sem administrador geral.
+ */
+const mudarAdmin = (user: SessionUser, id: number, perfil: Perfil | null) =>
+  db.tx(async (t) => {
+    await t.any("SELECT id FROM contas WHERE papel = 'ADMIN' ORDER BY id FOR UPDATE")
+    const actual = await perfisDB.findByPessoa(id, t)
+    if (!actual) return 'NAO_ADMIN' as const
+    if (!alcanca(user, actual)) return 'ACIMA' as const
+    if (!perfil?.geral && (await isLastAdmin(id, t))) return 'ULTIMO' as const
+    await t.none('UPDATE contas SET papel = $2, perfil_id = $3 WHERE pessoa_id = $1', [id, perfil ? 'ADMIN' : 'FIEL', perfil?.id ?? null])
+    return actual
+  })
+
+/** PATCH /api/admin/administradores/:pessoaId { perfil_id } — muda o perfil de um administrador. */
+export const setPerfil = async (req: Request, res: Response) => {
+  const response = new HandleResponse(req, res)
+  const id = Number(req.params.pessoaId) || 0
+  const lido = await lerPerfil(req, res)
+  if ('erro' in lido) return lido.erro
+  const antes = await mudarAdmin(sessionUser(res), id, lido.perfil)
+  if (antes === 'NAO_ADMIN') return response.notFound('Este membro não é administrador.')
+  if (antes === 'ACIMA') return response.forbidden(ADMIN_ACIMA)
+  if (antes === 'ULTIMO') return response.badRequest('É o único administrador geral: dê esse perfil a outro antes de lho tirar.')
+  await audit(sessionUser(res).pessoa_id, 'MUDAR_PERFIL_ADMIN', 'pessoa', id, { perfil: lido.perfil.nome, perfil_antes: antes.nome })
+  return response.sucess({ id, perfil_id: lido.perfil.id })
+}
+
+/** DELETE /api/admin/administradores/:pessoaId — o sistema não deixa retirar o último administrador geral. */
 export const removeAdmin = async (req: Request, res: Response) => {
   const response = new HandleResponse(req, res)
-  const id = Number(req.params.pessoaId)
-  const row = await db.tx(async (t) => {
-    // Um de cada vez: dois administradores a retirarem-se ao mesmo tempo não podem deixar a igreja sem nenhum
-    await t.any("SELECT id FROM contas WHERE papel = 'ADMIN' ORDER BY id FOR UPDATE")
-    if (await isLastAdmin(id, t)) return 'ULTIMO' as const
-    return t.oneOrNone("UPDATE contas SET papel = 'FIEL' WHERE pessoa_id = $1 AND papel = 'ADMIN' RETURNING pessoa_id", [id])
-  })
-  if (row === 'ULTIMO') return response.badRequest('É o único administrador: adicione outro antes de o retirar.')
-  if (!row) return response.notFound('Este membro não é administrador.')
+  const id = Number(req.params.pessoaId) || 0
+  const antes = await mudarAdmin(sessionUser(res), id, null)
+  if (antes === 'NAO_ADMIN') return response.notFound('Este membro não é administrador.')
+  if (antes === 'ACIMA') return response.forbidden(ADMIN_ACIMA)
+  if (antes === 'ULTIMO') return response.badRequest('É o único administrador geral: adicione outro antes de o retirar.')
   await audit(sessionUser(res).pessoa_id, 'RETIRAR_ADMIN', 'pessoa', id)
   return response.sucess(null)
 }

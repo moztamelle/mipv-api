@@ -7,7 +7,9 @@ import db from '../database/connection'
 import { pageParams, paginated } from '../database/pagination'
 import { anonymizeParticipations } from '../database/queries/eventos'
 import pessoaDB, { formacaoFields, PESSOA_COLUMNS, simNao } from '../database/queries/pessoas'
+import perfisDB, { alcanca } from '../database/queries/perfis'
 import { audit } from '../utils/audit'
+import { pode } from '../utils/permissoes'
 import { normalizeEmailOrPhone, normalizePhone } from '../utils/phone'
 import { deleteFile, saveImage } from '../utils/storage/storage'
 import { tuteladoFields } from './familia'
@@ -26,7 +28,10 @@ const LIST_COLUMNS = `${PESSOA_COLUMNS}, c.login, c.papel, c.status AS conta_sta
  */
 export const list = async (req: Request, res: Response) => {
   const { page, limit, offset } = pageParams(req)
-  const q = req.query
+  // Quem não vê os membros (ex.: gere eventos e procura um responsável) só recebe o essencial para os escolher
+  const completo = pode(sessionUser(res), 'membros.ver')
+  const { sexo: _s, bairro: _b, idade_min: _i, idade_max: _a, ...essencial } = req.query
+  const q: Request['query'] = completo ? req.query : essencial
   const rows = await db.any(
     `SELECT count(*) OVER () AS total_count, ${LIST_COLUMNS}
      FROM pessoas p
@@ -65,8 +70,18 @@ export const list = async (req: Request, res: Response) => {
       offset,
     }
   )
-  return new HandleResponse(req, res).sucess(paginated(rows, page, limit))
+  const result = paginated(rows, page, limit)
+  return new HandleResponse(req, res).sucess(completo ? result : { ...result, data: result.data.map(resumida) })
 }
+
+const resumida = ({ id, nome, foto, telemovel, email, filial, tipo, tem_conta, serve, membresia, responsaveis }: any) => ({
+  id, nome, foto, telemovel, email, filial, tipo, tem_conta, serve, membresia, responsaveis,
+})
+
+/** Quem tem um perfil limitado não desactiva nem elimina um administrador com mais permissões do que as suas. */
+const adminForaDoAlcance = async (res: Response, id: number) =>
+  !alcanca(sessionUser(res), await perfisDB.findByPessoa(id))
+const FORA_DO_ALCANCE = 'Esta pessoa é um administrador com mais permissões do que as suas.'
 
 /** GET /api/membros/sem-conta?q= (servo ou admin) — para inscrever num evento: só nome e filial. */
 export const searchWithoutAccount = async (req: Request, res: Response) => {
@@ -142,7 +157,7 @@ const membroFields = async (body: any) => ({
 
 /**
  * POST /api/membros (admin, app e site) — membro sem conta. Opcional: tutelados[] e
- * departamento_ids[] (serviço já validado).
+ * departamento_ids[] (serviço já validado, ou pendente se o perfil de quem regista não valida serviços).
  */
 export const create = async (req: Request, res: Response) => {
   const response = new HandleResponse(req, res)
@@ -175,8 +190,9 @@ export const create = async (req: Request, res: Response) => {
     if (deps.length > 0) {
       await t.none(
         `INSERT INTO servicos (pessoa_id, departamento_id, estado, decidido_por, decidido_em)
-         SELECT $1, d.id, 'VALIDADO', $2, now() FROM departamentos d WHERE d.id = ANY($3::int[]) AND d.estado = 'ATIVO'`,
-        [row.id, user.pessoa_id, deps]
+         SELECT $1, d.id, CASE WHEN $4 THEN 'VALIDADO' ELSE 'PENDENTE' END, CASE WHEN $4 THEN $2::int END, CASE WHEN $4 THEN now() END
+         FROM departamentos d WHERE d.id = ANY($3::int[]) AND d.estado = 'ATIVO'`,
+        [row.id, user.pessoa_id, deps, pode(user, 'servicos.gerir')]
       )
     }
     await audit(user.pessoa_id, 'REGISTAR_MEMBRO', 'pessoa', row.id, undefined, t)
@@ -227,8 +243,9 @@ export const setEstado = async (req: Request, res: Response) => {
   const response = new HandleResponse(req, res)
   const estado = req.body.estado === 'INATIVO' ? 'INATIVO' : 'ATIVO'
   const id = Number(req.params.id)
+  if (await adminForaDoAlcance(res, id)) return response.forbidden(FORA_DO_ALCANCE)
   if (estado === 'INATIVO' && (await isLastAdmin(id))) {
-    return response.badRequest('Não pode desactivar o último administrador.')
+    return response.badRequest('Não pode desactivar o último administrador geral.')
   }
   const row = await db.oneOrNone('UPDATE pessoas SET estado = $2 WHERE id = $1 RETURNING id', [id, estado])
   if (!row) return response.notFound('Membro não encontrado.')
@@ -331,11 +348,11 @@ export const activateAccount = async (req: Request, res: Response) => {
   return response.created({ login, password_temporaria: password })
 }
 
-/** É o único administrador que ainda consegue entrar? (um administrador desactivado não conta) */
+/** É o único administrador geral que ainda consegue entrar? (um administrador desactivado não conta) */
 export const isLastAdmin = async (pessoaId: number, t: Pick<typeof db, 'any'> = db) => {
   const admins = await t.any<{ pessoa_id: number }>(
-    `SELECT c.pessoa_id FROM contas c JOIN pessoas p ON p.id = c.pessoa_id
-     WHERE c.papel = 'ADMIN' AND c.status = 'CONFIRMADA' AND p.estado = 'ATIVO'`
+    `SELECT c.pessoa_id FROM contas c JOIN pessoas p ON p.id = c.pessoa_id JOIN perfis_acesso pa ON pa.id = c.perfil_id
+     WHERE c.papel = 'ADMIN' AND pa.geral AND c.status = 'CONFIRMADA' AND p.estado = 'ATIVO'`
   )
   return admins.length === 1 && admins[0].pessoa_id === pessoaId
 }
@@ -355,7 +372,8 @@ export const deletePermanently = async (req: Request, res: Response) => {
   if (String(req.body?.confirmacao ?? '').trim().toLowerCase() !== pessoa.nome.trim().toLowerCase()) {
     return response.badRequest({ confirmacao: 'Escreva o nome completo do membro para confirmar.' })
   }
-  if (await isLastAdmin(id)) return response.badRequest('Não pode eliminar o último administrador.')
+  if (await adminForaDoAlcance(res, id)) return response.forbidden(FORA_DO_ALCANCE)
+  if (await isLastAdmin(id)) return response.badRequest('Não pode eliminar o último administrador geral.')
 
   const destino = req.body?.tutelados === 'ELIMINAR' ? 'ELIMINAR' : 'MANTER'
   const fotos: (string | null)[] = [pessoa.foto]

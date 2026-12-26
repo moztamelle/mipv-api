@@ -4,6 +4,7 @@ import { sessionUser } from '../authentication/middlewares'
 import db, { DbTask } from '../database/connection'
 import { pageParams, paginated } from '../database/pagination'
 import { audit } from '../utils/audit'
+import { pode } from '../utils/permissoes'
 import { Readable } from 'stream'
 import { audioUrl, autoThumbnail, driveId, isValidUrl, openableUrl, withPlayer } from '../utils/media-links'
 import { CARTAZ, deleteFile, saveImage } from '../utils/storage/storage'
@@ -28,7 +29,7 @@ const SELECT = `SELECT m.id, m.titulo, m.tipo, m.link, m.data_culto, m.tipo_cult
 export const list = async (req: Request, res: Response) => {
   const { page, limit, offset } = pageParams(req, 12)
   const q = req.query
-  const isAdmin = res.locals.user?.papel === 'ADMIN'
+  const isAdmin = pode(res.locals.user, 'multimedia.ver')
   const estado = isAdmin && ['RASCUNHO', 'PUBLICADO', 'INATIVO'].includes(String(q.estado)) ? String(q.estado) : 'PUBLICADO'
   const rows = await db.any(
     `${SELECT.replace('SELECT m.id', 'SELECT count(*) OVER () AS total_count, m.id')}
@@ -67,7 +68,7 @@ export const list = async (req: Request, res: Response) => {
 /** GET /api/multimedia/:id — público (rascunhos só para administradores). */
 export const detail = async (req: Request, res: Response) => {
   const row = await db.oneOrNone(`${SELECT} WHERE m.id = $1`, [req.params.id])
-  if (!row || (row.estado !== 'PUBLICADO' && res.locals.user?.papel !== 'ADMIN')) {
+  if (!row || (row.estado !== 'PUBLICADO' && !pode(res.locals.user, 'multimedia.ver'))) {
     return new HandleResponse(req, res).notFound('Conteúdo não encontrado.')
   }
   return new HandleResponse(req, res).sucess(withPlayer(row))
@@ -246,7 +247,7 @@ export const setEstado = async (req: Request, res: Response) => {
 // ---- Tipos de culto, séries e etiquetas ----
 
 export const listTiposCulto = async (req: Request, res: Response) => {
-  const todos = req.query.todos === '1' && res.locals.user?.papel === 'ADMIN'
+  const todos = req.query.todos === '1' && pode(res.locals.user, 'configuracoes.gerir')
   const rows = await db.any(
     `SELECT t.*, (SELECT count(*)::int FROM multimedia m WHERE m.tipo_culto_id = t.id AND m.estado = 'PUBLICADO') AS total
      FROM tipos_culto t ${todos ? '' : "WHERE t.estado = 'ATIVO'"} ORDER BY t.nome`

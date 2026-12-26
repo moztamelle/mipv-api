@@ -3,6 +3,7 @@ import { HandleResponse } from '../authentication/http/http-responses'
 import { sessionUser } from '../authentication/middlewares'
 import db from '../database/connection'
 import { audit } from '../utils/audit'
+import { pode } from '../utils/permissoes'
 
 export const TIPOS = ['DEPARTAMENTO', 'MINISTERIO', 'ORGAO'] as const
 export type Tipo = (typeof TIPOS)[number]
@@ -20,7 +21,7 @@ export const CARGOS = [
 
 /** GET /api/departamentos — activos; ?todos=1 inclui inactivos (admin); ?tipo=DEPARTAMENTO|MINISTERIO|ORGAO filtra. */
 export const list = async (req: Request, res: Response) => {
-  const todos = req.query.todos === '1' && res.locals.user?.papel === 'ADMIN'
+  const todos = req.query.todos === '1' && pode(res.locals.user, 'estrutura.ver')
   // O nome de quem tem cargo é público (aparece no site); a ligação à pessoa e a foto só com sessão
   const cargos = CARGOS.map(({ campo: c }) =>
     res.locals.user

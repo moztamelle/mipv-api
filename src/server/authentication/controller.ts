@@ -5,6 +5,7 @@ import db from '../database/connection'
 import pessoaDB, { formacaoFields, simNao } from '../database/queries/pessoas'
 import { deleteFile, saveImage } from '../utils/storage/storage'
 import { isEmail, normalizeEmailOrPhone, normalizePhone } from '../utils/phone'
+import perfisDB from '../database/queries/perfis'
 import authDB from './db'
 import { HandleResponse, HTTP_STATUS } from './http/http-responses'
 import { allowCodeSend, ipBlocked, registerIpFailure, tooManyRequests } from './ip-limits'
@@ -61,6 +62,7 @@ const codeSendFailed = (response: HandleResponse, login: string) =>
 const profile = async (pessoaId: number) => {
   const pessoa = await pessoaDB.findById(pessoaId)
   const conta = await authDB.findByPessoa(pessoaId)
+  const perfil = await perfisDB.findByPessoa(pessoaId)
   const servicos = await db.any(
     `SELECT s.id, s.departamento_id, d.nome AS departamento, s.estado, s.nota, s.pedido_em, s.decidido_em
      FROM servicos s JOIN departamentos d ON d.id = s.departamento_id
@@ -71,6 +73,9 @@ const profile = async (pessoaId: number) => {
     ...pessoa,
     login: conta?.login,
     papel: conta?.papel,
+    perfil: perfil && { id: perfil.id, nome: perfil.nome, geral: perfil.geral },
+    permissoes: perfil?.permissoes ?? [],
+    notificar_inscricoes: conta?.notificar_inscricoes ?? false,
     deve_trocar_senha: conta?.deve_trocar_senha ?? false,
     e_servo: servicos.some((s) => s.estado === 'VALIDADO'),
     servicos,
@@ -432,7 +437,7 @@ const requestDeletion = async (req: Request, res: Response) => {
     user.nome,
     req.body?.motivo ? String(req.body.motivo).slice(0, 1000) : null,
   ])
-  void notifyAdmins('PEDIDO_ELIMINACAO', 'Pedido de eliminação de conta', `${user.nome} pediu a eliminação da conta.`)
+  void notifyAdmins('eliminacoes.gerir', 'PEDIDO_ELIMINACAO', 'Pedido de eliminação de conta', `${user.nome} pediu a eliminação da conta.`)
   return response.created({ estado: 'PENDENTE' })
 }
 

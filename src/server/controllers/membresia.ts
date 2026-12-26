@@ -6,6 +6,7 @@ import { anonymizeParticipations } from '../database/queries/eventos'
 import { audit } from '../utils/audit'
 import { notifyPessoas } from '../utils/notify'
 import { deleteFile } from '../utils/storage/storage'
+import { pode } from '../utils/permissoes'
 
 /**
  * Prova de Membresia: o administrador pede-a (pessoas.membresia passa a FALSE em todos) e cada um confirma
@@ -104,7 +105,7 @@ export const search = async (req: Request, res: Response) => {
        AND (NOT p.membresia OR EXISTS (SELECT 1 FROM relacoes_familiares r JOIN pessoas d ON d.id = r.dependente_id
             WHERE r.responsavel_id = p.id AND r.confirmada AND d.estado = 'ATIVO' AND d.tipo = 'DEPENDENTE' AND NOT d.membresia))
      ORDER BY p.nome LIMIT 20`,
-    { q, admin: sessionUser(res).papel === 'ADMIN' }
+    { q, admin: pode(sessionUser(res), 'membresia.gerir') }
   )
   return new HandleResponse(req, res).sucess(rows)
 }
@@ -123,7 +124,7 @@ export const confirmOther = async (req: Request, res: Response) => {
     [id]
   )
   if (!pessoa) return response.notFound('Membro não encontrado.')
-  if (user.papel !== 'ADMIN' && (pessoa.tem_conta || pessoa.tipo !== 'MEMBRO')) {
+  if (!pode(user, 'membresia.gerir') && (pessoa.tem_conta || pessoa.tipo !== 'MEMBRO')) {
     return response.forbidden('Quem tem conta confirma na app. Para outros casos, fale com um administrador.')
   }
   const confirmados = await db.tx(async (t) => {

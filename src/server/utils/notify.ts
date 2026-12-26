@@ -1,6 +1,8 @@
 import { Queue } from 'bullmq'
 import connection, { PUSH_QUEUE, PushJob, REDIS_PREFIX } from '../../redis/connection'
 import db from '../database/connection'
+import { contaPodeSql } from '../database/queries/perfis'
+import type { Permissao } from './permissoes'
 
 const queue = new Queue<PushJob>(PUSH_QUEUE, {
   connection,
@@ -53,8 +55,9 @@ export const notifyPessoas = async (
   }
 }
 
-/** Avisa os administradores; excetoPessoaId: quem fez a acção não precisa de ser avisado dela. */
+/** Avisa os administradores com esta permissão; excetoPessoaId: quem fez a acção não precisa de ser avisado dela. */
 export const notifyAdmins = async (
+  permissao: Permissao,
   tipo: string,
   titulo: string,
   mensagem: string,
@@ -62,8 +65,9 @@ export const notifyAdmins = async (
   excetoPessoaId = 0
 ) => {
   const admins = await db.any<{ pessoa_id: number }>(
-    "SELECT pessoa_id FROM contas WHERE papel = 'ADMIN' AND status = 'CONFIRMADA' AND pessoa_id <> $1",
-    [excetoPessoaId]
+    `SELECT c.pessoa_id FROM contas c WHERE c.papel = 'ADMIN' AND c.status = 'CONFIRMADA' AND c.pessoa_id <> $1
+       AND ${contaPodeSql('c', '$2')}`,
+    [excetoPessoaId, permissao]
   )
   await notifyPessoas(admins.map((a) => a.pessoa_id), tipo, titulo, mensagem, dados)
 }

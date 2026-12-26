@@ -42,6 +42,7 @@ export const request = async (req: Request, res: Response) => {
   )
   if (created.length > 0) {
     void notifyAdmins(
+      'servicos.ver',
       'PEDIDO_SERVICO',
       'Novo pedido de serviço',
       `${user.nome} indicou que serve em: ${deps.map((d) => d.nome).join(', ')}.`

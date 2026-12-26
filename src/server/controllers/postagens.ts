@@ -5,6 +5,7 @@ import db from '../database/connection'
 import { pageParams, paginated } from '../database/pagination'
 import { publicoAlvoIds } from '../database/queries/eventos'
 import { audit } from '../utils/audit'
+import { pode } from '../utils/permissoes'
 import { notifyPessoas } from '../utils/notify'
 import { CARTAZ, deleteFile, saveImage } from '../utils/storage/storage'
 
@@ -23,7 +24,7 @@ const FOTOS = `COALESCE((SELECT json_agg(json_build_object('id', f.id, 'imagem',
 
 const find = (id: number) => db.oneOrNone(`SELECT ${FOTOS}, ${SELECT} WHERE p.id = $1`, [id])
 
-const isAdmin = (res: Response) => res.locals.user?.papel === 'ADMIN'
+const isAdmin = (res: Response) => pode(res.locals.user, 'postagens.ver')
 
 /** GET /api/postagens — público: as publicadas, as mais recentes primeiro. Administradores: ?estado=TODOS | RASCUNHO | PUBLICADO. */
 export const list = async (req: Request, res: Response) => {

@@ -1,9 +1,14 @@
+import type { Permissao } from './utils/permissoes'
+
 /** Utilizador com sessão (res.locals.user), montado pelo middleware de autenticação. */
 export interface SessionUser {
   conta_id: number
   pessoa_id: number
   login: string
   papel: 'FIEL' | 'ADMIN'
+  /** Perfil de acesso (só administradores) e o que ele permite. */
+  perfil: { id: number; nome: string; geral: boolean } | null
+  permissoes: Permissao[]
   nome: string
   filial_id: number | null
   /** Tem pelo menos um serviço validado num departamento (pode inscrever membros sem conta). */
@@ -24,6 +29,7 @@ export interface ContaRow {
   hash_confirmation: string | null
   hash_created_at: Date | null
   deve_trocar_senha: boolean
+  notificar_inscricoes: boolean
   login_failures: number
   login_locked_until: Date | null
   code_failures: number

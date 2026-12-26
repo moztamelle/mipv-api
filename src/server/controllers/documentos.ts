@@ -4,6 +4,7 @@ import { sessionUser } from '../authentication/middlewares'
 import db from '../database/connection'
 import { pageParams, paginated } from '../database/pagination'
 import { audit } from '../utils/audit'
+import { pode } from '../utils/permissoes'
 import { paginaVisor } from '../utils/storage/visor'
 import { apagarDocumento, caminhoDocumento, formatoDe, guardarDocumento, ligacao, ligacaoValida, mimeDe } from '../utils/storage/documentos'
 
@@ -115,7 +116,7 @@ export const update = async (req: Request, res: Response) => {
   const user = sessionUser(res)
   const antes = await find(req.params.id)
   if (!antes) return response.notFound('Documento não encontrado.')
-  if (user.papel !== 'ADMIN' && antes.submetido_por !== user.pessoa_id) {
+  if (!pode(user, 'documentos.gerir') && antes.submetido_por !== user.pessoa_id) {
     return response.forbidden('Só quem submeteu o documento ou um administrador o pode editar.')
   }
   if (antes.estado === 'DESCARTADO') return response.conflict('O documento está descartado e não pode ser editado.')

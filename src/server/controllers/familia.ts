@@ -6,6 +6,7 @@ import db from '../database/connection'
 import pessoaDB from '../database/queries/pessoas'
 import { notifyPessoas } from '../utils/notify'
 import { deleteFile, saveImage } from '../utils/storage/storage'
+import { pode } from '../utils/permissoes'
 
 export const tuteladoFields = (body: any) => ({
   nome: String(body.name ?? body.nome).trim(),
@@ -65,7 +66,7 @@ export const create = async (req: Request, res: Response) => {
 /** Só os responsáveis confirmados (ou um administrador) editam um tutelado. */
 const canEdit = async (res: Response, dependenteId: number) => {
   const user = sessionUser(res)
-  if (user.papel === 'ADMIN') return true
+  if (pode(user, 'membros.gerir')) return true
   return pessoaDB.isResponsavel(user.pessoa_id, dependenteId)
 }
 

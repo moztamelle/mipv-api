@@ -3,6 +3,7 @@ import { HandleResponse } from '../authentication/http/http-responses'
 import { sessionUser } from '../authentication/middlewares'
 import db from '../database/connection'
 import { audit } from '../utils/audit'
+import { pode } from '../utils/permissoes'
 
 const COLUMNS = `f.id, f.nome, f.morada, f.cidade, f.contacto, f.responsavel, f.data_fundacao, f.e_sede, f.estado,
   (SELECT count(*)::int FROM pessoas p WHERE p.filial_id = f.id AND p.estado = 'ATIVO' AND p.tipo = 'MEMBRO') AS membros`
@@ -15,7 +16,7 @@ const ADMIN_COLUMNS = `${COLUMNS},
 
 /** GET /api/filiais — activas (públicas, para o registo). ?todas=1 inclui as inactivas (admin). */
 export const list = async (req: Request, res: Response) => {
-  const todas = req.query.todas === '1' && res.locals.user?.papel === 'ADMIN'
+  const todas = req.query.todas === '1' && pode(res.locals.user, 'filiais.ver')
   const rows = await db.any(
     `SELECT ${todas ? ADMIN_COLUMNS : COLUMNS} FROM filiais f ${todas ? '' : "WHERE f.estado = 'ATIVA'"} ORDER BY f.e_sede DESC, f.nome`
   )

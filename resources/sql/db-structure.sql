@@ -432,3 +432,27 @@ DO $$ BEGIN
   END IF;
 END $$;
 
+
+-- Perfis de acesso dos administradores: o que cada um pode ver e fazer na administração. As permissões existem no
+-- código (catálogo em src/server/utils/permissoes.ts); quem tem cada uma define-se aqui, no site.
+CREATE TABLE IF NOT EXISTS perfis_acesso (
+  id SERIAL PRIMARY KEY,
+  nome VARCHAR(80) NOT NULL,
+  descricao VARCHAR(500),
+  -- Administrador geral: tem sempre todas as permissões; há só um perfil destes
+  geral BOOLEAN NOT NULL DEFAULT FALSE,
+  -- Desactivado: já não se atribui (quem o tem mantém-no)
+  ativo BOOLEAN NOT NULL DEFAULT TRUE,
+  criado_em TIMESTAMP NOT NULL DEFAULT now(),
+  atualizado_em TIMESTAMP NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS perfis_acesso_nome ON perfis_acesso (lower(nome));
+CREATE UNIQUE INDEX IF NOT EXISTS perfis_acesso_um_geral ON perfis_acesso (geral) WHERE geral;
+CREATE TABLE IF NOT EXISTS perfil_permissoes (
+  perfil_id INTEGER NOT NULL REFERENCES perfis_acesso (id) ON DELETE CASCADE,
+  permissao VARCHAR(60) NOT NULL,
+  PRIMARY KEY (perfil_id, permissao)
+);
+-- Só os administradores têm perfil
+ALTER TABLE contas ADD COLUMN IF NOT EXISTS perfil_id INTEGER REFERENCES perfis_acesso (id);
+CREATE INDEX IF NOT EXISTS contas_perfil ON contas (perfil_id) WHERE perfil_id IS NOT NULL;

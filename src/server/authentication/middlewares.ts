@@ -1,6 +1,8 @@
 import bcrypt from 'bcrypt'
 import { NextFunction, Request, Response } from 'express'
 import type { ContaRow, SessionUser } from '../types'
+import perfisDB from '../database/queries/perfis'
+import { type Permissao, pode } from '../utils/permissoes'
 import authDB from './db'
 import { HandleResponse, HTTP_STATUS } from './http/http-responses'
 import { registerIpFailure } from './ip-limits'
@@ -18,16 +20,22 @@ const readBasic = (req: Request): { login: string; senha: string } | null => {
   return { login: decoded.slice(0, separator), senha: decoded.slice(separator + 1).trim() }
 }
 
-export const toSessionUser = async (conta: ContaRow): Promise<SessionUser> => ({
+export const toSessionUser = async (conta: ContaRow): Promise<SessionUser> => {
+  // Lido em cada pedido: mudar o perfil de alguém vale logo
+  const perfil = conta.papel === 'ADMIN' ? await perfisDB.findByPessoa(conta.pessoa_id) : null
+  return {
   conta_id: conta.id,
   pessoa_id: conta.pessoa_id,
   login: conta.login,
   papel: conta.papel,
+  perfil: perfil && { id: perfil.id, nome: perfil.nome, geral: perfil.geral },
+  permissoes: perfil?.permissoes ?? [],
   nome: conta.nome,
   filial_id: conta.filial_id,
   e_servo: await authDB.isServo(conta.pessoa_id),
   deve_trocar_senha: conta.deve_trocar_senha,
-})
+  }
+}
 
 type Check =
   | { ok: true; user: SessionUser }
@@ -116,15 +124,26 @@ export const requireAdmin = (req: Request, res: Response, next: NextFunction) =>
   next()
 }
 
-/** Administradores e servos (quem serve num departamento, com o serviço validado). */
-export const requireServoOrAdmin = (req: Request, res: Response, next: NextFunction) => {
-  const user = res.locals.user as SessionUser | undefined
-  if (user?.papel !== 'ADMIN' && !user?.e_servo) {
-    return new HandleResponse(req, res).forbidden(
-      'Só os administradores e quem serve na casa do Senhor podem fazer isto.'
-    )
-  }
-  next()
-}
+const SEM_PERMISSAO = 'O seu perfil de acesso não permite fazer isto.'
+
+/** Só continua quem tem alguma destas permissões no seu perfil. Vem depois de authentication. */
+export const requirePermission =
+  (...permissoes: Permissao[]) =>
+  (req: Request, res: Response, next: NextFunction) =>
+    pode(res.locals.user, ...permissoes) ? next() : new HandleResponse(req, res).forbidden(SEM_PERMISSAO)
+
+/** Quem serve num departamento (com o serviço validado) ou tem alguma destas permissões. */
+export const requireServoOr =
+  (...permissoes: Permissao[]) =>
+  (req: Request, res: Response, next: NextFunction) =>
+    (res.locals.user as SessionUser | undefined)?.e_servo || pode(res.locals.user, ...permissoes)
+      ? next()
+      : new HandleResponse(req, res).forbidden(SEM_PERMISSAO)
+
+/** Só o administrador geral (gerir os perfis de acesso). */
+export const requireGeral = (req: Request, res: Response, next: NextFunction) =>
+  (res.locals.user as SessionUser | undefined)?.perfil?.geral
+    ? next()
+    : new HandleResponse(req, res).forbidden('Só o administrador geral pode gerir os perfis de acesso.')
 
 export const sessionUser = (res: Response): SessionUser => res.locals.user as SessionUser

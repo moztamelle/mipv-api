@@ -1,3 +1,5 @@
+import type { SessionUser } from '../../types'
+import { pode } from '../../utils/permissoes'
 import { getAppConfig } from '../../utils/app-config'
 import db, { DbTask } from '../connection'
 
@@ -32,11 +34,11 @@ export const withAvailability = <T extends { vagas: number | null; ocupadas: num
   return { ...e, vagas_restantes: restantes, lotado: restantes === 0, inscricoes_abertas: aberto }
 }
 
-/** Pode ver os eventos só para quem serve: administradores e quem tem um serviço validado. */
-export const vePorServir = (user?: { papel: string; e_servo: boolean } | null) => !!user && (user.papel === 'ADMIN' || user.e_servo)
+/** Pode ver os eventos só para quem serve: administradores dos eventos e quem tem um serviço validado. */
+export const vePorServir = (user?: SessionUser | null) => !!user && (user.e_servo || pode(user, 'eventos.ver'))
 
 /** Condição SQL: o evento é para todos, ou quem pede pode ver os que são só para quem serve. */
-export const visivelSql = (user?: { papel: string; e_servo: boolean } | null) => (vePorServir(user) ? 'TRUE' : 'NOT e.apenas_servos')
+export const visivelSql = (user?: SessionUser | null) => (vePorServir(user) ? 'TRUE' : 'NOT e.apenas_servos')
 
 /** A pessoa serve na igreja (serviço validado num departamento). */
 export const eServo = async (pessoaId: number, t: Conn = db) =>

@@ -12,11 +12,14 @@ import {
   OCUPADAS_SQL,
   eServo,
   publicoAlvoIds,
+  vePorServir,
   visivelSql,
   withAvailability,
 } from '../database/queries/eventos'
 import pessoaDB from '../database/queries/pessoas'
+import { contaPodeSql } from '../database/queries/perfis'
 import { audit } from '../utils/audit'
+import { pode } from '../utils/permissoes'
 import { formatDate, formatTime, toLocalTimestamp } from '../utils/format'
 import { isValidUrl } from '../utils/media-links'
 import { notifyPessoas } from '../utils/notify'
@@ -41,7 +44,7 @@ const myInscription = (eventoId: number, pessoaId: number) =>
 export const list = async (req: Request, res: Response) => {
   const { page, limit, offset } = pageParams(req)
   const q = req.query
-  const isAdmin = res.locals.user?.papel === 'ADMIN'
+  const isAdmin = pode(res.locals.user, 'eventos.ver')
   const passados = q.periodo === 'passados'
   // ?estado=TODOS (admin): a lista completa, do mais recente ao mais antigo
   const tudo = isAdmin && q.estado === 'TODOS'
@@ -81,7 +84,7 @@ export const detail = async (req: Request, res: Response) => {
   const evento = await findEvento(Number(req.params.id))
   const user = res.locals.user as SessionUser | undefined
   // Os eventos só para quem serve não existem para os outros
-  if (!evento || (evento.estado === 'RASCUNHO' && user?.papel !== 'ADMIN') || (evento.apenas_servos && !(user?.papel === 'ADMIN' || user?.e_servo))) {
+  if (!evento || (evento.estado === 'RASCUNHO' && !pode(user, 'eventos.ver')) || (evento.apenas_servos && !vePorServir(user))) {
     return response.notFound('Evento não encontrado.')
   }
   return response.sucess({
@@ -448,7 +451,9 @@ const handleInscricaoError = (response: HandleResponse, error: unknown) => {
 /** Aviso aos administradores que o pediram (inscrições e cancelamentos). */
 const notifyAdminsInscricao = async (titulo: string, mensagem: string, eventoId: number) => {
   const admins = await db.any(
-    "SELECT pessoa_id FROM contas WHERE papel = 'ADMIN' AND status = 'CONFIRMADA' AND notificar_inscricoes"
+    `SELECT c.pessoa_id FROM contas c WHERE c.papel = 'ADMIN' AND c.status = 'CONFIRMADA' AND c.notificar_inscricoes
+       AND ${contaPodeSql('c', '$1')}`,
+    ['eventos.ver']
   )
   await notifyPessoas(admins.map((a) => a.pessoa_id), 'INSCRICAO', titulo, mensagem, { evento_id: String(eventoId) })
 }
@@ -533,7 +538,7 @@ export const enrollOther = async (req: Request, res: Response) => {
     [req.body.pessoa_id]
   )
   if (!pessoa) return response.badRequest('Membro não encontrado.')
-  if (pessoa.tem_conta && user.papel !== 'ADMIN') {
+  if (pessoa.tem_conta && !pode(user, 'eventos.gerir')) {
     return response.forbidden('Este membro tem conta: ele próprio pode inscrever-se na app.')
   }
   try {
@@ -561,7 +566,7 @@ export const inscritos = async (req: Request, res: Response) => {
   if (!evento) return response.notFound('Evento não encontrado.')
   const user = sessionUser(res)
   const responde = evento.estado !== 'RASCUNHO' && evento.responsaveis.some((r: { id: number }) => r.id === user.pessoa_id)
-  if (user.papel !== 'ADMIN' && !responde) {
+  if (!pode(user, 'eventos.ver') && !responde) {
     return response.forbidden('Só os administradores e os responsáveis do evento podem ver os inscritos.')
   }
   const { page, limit, offset } = pageParams(req)
