@@ -2,7 +2,7 @@ import bcrypt from 'bcrypt'
 import crypto from 'crypto'
 import { Request, Response } from 'express'
 import db from '../database/connection'
-import pessoaDB, { formacaoFields } from '../database/queries/pessoas'
+import pessoaDB, { formacaoFields, simNao } from '../database/queries/pessoas'
 import { deleteFile, saveImage } from '../utils/storage/storage'
 import { isEmail, normalizeEmailOrPhone, normalizePhone } from '../utils/phone'
 import authDB from './db'
@@ -107,7 +107,7 @@ const signup = async (req: Request, res: Response) => {
     data_nascimento: body.data_nascimento || null,
     morada: body.morada || null,
     estado_civil: body.estado_civil || null,
-    data_batismo: body.data_batismo || null,
+    batizado: simNao(body.batizado),
     ...formacaoFields(body),
   }
 
@@ -121,7 +121,7 @@ const signup = async (req: Request, res: Response) => {
         await t.none(
           `UPDATE pessoas SET nome = $<nome>, filial_id = $<filial_id>, sexo = $<sexo>,
              data_nascimento = $<data_nascimento>, morada = $<morada>, estado_civil = $<estado_civil>,
-             data_batismo = $<data_batismo>, nivel_academico = $<nivel_academico>, ocupacao = $<ocupacao>, area_atuacao = $<area_atuacao> WHERE id = $<id>`,
+             batizado = $<batizado>, nivel_academico = $<nivel_academico>, ocupacao = $<ocupacao>, area_atuacao = $<area_atuacao> WHERE id = $<id>`,
           { ...dados, id: pessoaId }
         )
         await pessoaDB.syncFilialTutelados(t)
@@ -138,7 +138,7 @@ const signup = async (req: Request, res: Response) => {
           await t.none(
             `UPDATE pessoas SET sexo = COALESCE(sexo, $<sexo>), data_nascimento = COALESCE(data_nascimento, $<data_nascimento>),
                morada = COALESCE(morada, $<morada>), estado_civil = COALESCE(estado_civil, $<estado_civil>),
-               data_batismo = COALESCE(data_batismo, $<data_batismo>), nivel_academico = COALESCE(nivel_academico, $<nivel_academico>),
+               batizado = COALESCE(batizado, $<batizado>), nivel_academico = COALESCE(nivel_academico, $<nivel_academico>),
                ocupacao = COALESCE(ocupacao, $<ocupacao>), area_atuacao = COALESCE(area_atuacao, $<area_atuacao>) WHERE id = $<id>`,
             { ...dados, id: pessoaId }
           )
@@ -149,9 +149,9 @@ const signup = async (req: Request, res: Response) => {
           )
           if (taken) throw new Error('CONTACT_TAKEN')
           const row = await t.one(
-            `INSERT INTO pessoas (nome, filial_id, sexo, data_nascimento, morada, estado_civil, data_batismo,
+            `INSERT INTO pessoas (nome, filial_id, sexo, data_nascimento, morada, estado_civil, batizado,
                nivel_academico, ocupacao, area_atuacao, telemovel, email)
-             VALUES ($<nome>, $<filial_id>, $<sexo>, $<data_nascimento>, $<morada>, $<estado_civil>, $<data_batismo>,
+             VALUES ($<nome>, $<filial_id>, $<sexo>, $<data_nascimento>, $<morada>, $<estado_civil>, $<batizado>,
                $<nivel_academico>, $<ocupacao>, $<area_atuacao>, $<telemovel>, $<email>)
              RETURNING id`,
             { ...dados, telemovel: isEmail(login) ? null : login, email: isEmail(login) ? login : null }
@@ -377,7 +377,7 @@ const update = async (req: Request, res: Response) => {
   await db.none(
     `UPDATE pessoas SET nome = $<nome>, filial_id = COALESCE($<filial_id>, filial_id), sexo = $<sexo>,
        data_nascimento = $<data_nascimento>, morada = $<morada>, estado_civil = $<estado_civil>,
-       data_batismo = $<data_batismo>, nivel_academico = $<nivel_academico>, ocupacao = $<ocupacao>, area_atuacao = $<area_atuacao>,
+       batizado = $<batizado>, nivel_academico = $<nivel_academico>, ocupacao = $<ocupacao>, area_atuacao = $<area_atuacao>,
        telemovel = $<telemovel>, email = $<email>
      WHERE id = $<id>`,
     {
@@ -388,7 +388,7 @@ const update = async (req: Request, res: Response) => {
       data_nascimento: body.data_nascimento || null,
       morada: body.morada || null,
       estado_civil: body.estado_civil || null,
-      data_batismo: body.data_batismo || null,
+      batizado: simNao(body.batizado),
       ...formacaoFields(body, pessoa),
       telemovel,
       email,

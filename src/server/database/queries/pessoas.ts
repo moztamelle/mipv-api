@@ -2,8 +2,12 @@ import db, { DbTask } from '../connection'
 
 type Conn = DbTask | typeof db
 
+/** Batizado: true (sim), false (não) ou null (não indicado). Aceita booleanos, 'true'/'false' e 'SIM'/'NAO'. */
+export const simNao = (v: unknown): boolean | null =>
+  v === true || v === 'true' || v === 'SIM' ? true : v === false || v === 'false' || v === 'NAO' ? false : null
+
 export const PESSOA_COLUMNS = `p.id, p.filial_id, f.nome AS filial, p.nome, p.sexo, p.data_nascimento, p.telemovel, p.email,
-  p.morada, p.estado_civil, p.data_batismo, p.nivel_academico, p.ocupacao, p.area_atuacao, p.foto, p.observacoes, p.tipo, p.estado, p.membresia, p.criado_por, p.criado_em,
+  p.morada, p.estado_civil, p.batizado, p.nivel_academico, p.ocupacao, p.area_atuacao, p.foto, p.observacoes, p.tipo, p.estado, p.membresia, p.criado_por, p.criado_em,
   date_part('year', age(p.data_nascimento))::int AS idade`
 
 interface Formacao {

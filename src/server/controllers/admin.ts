@@ -12,7 +12,9 @@ import { isLastAdmin } from './membros'
 export const dashboard = async (req: Request, res: Response) => {
   const totais = await db.one(
     `SELECT
-       (SELECT count(*) FROM pessoas WHERE tipo = 'MEMBRO' AND estado = 'ATIVO')::int AS membros,
+       (SELECT count(*) FROM pessoas p WHERE p.tipo = 'MEMBRO' AND p.estado = 'ATIVO'
+         AND NOT EXISTS (SELECT 1 FROM contas cp WHERE cp.pessoa_id = p.id AND cp.status = 'PENDENTE'))::int AS membros,
+       (SELECT count(*) FROM contas c JOIN pessoas p ON p.id = c.pessoa_id WHERE c.status = 'PENDENTE' AND p.estado = 'ATIVO')::int AS contas_pendentes,
        (SELECT count(*) FROM contas c JOIN pessoas p ON p.id = c.pessoa_id WHERE c.status = 'CONFIRMADA' AND p.estado = 'ATIVO')::int AS com_conta,
        (SELECT count(*) FROM servicos WHERE estado = 'PENDENTE')::int AS pedidos_servico,
        (SELECT count(*) FROM pedidos_eliminacao WHERE estado = 'PENDENTE')::int AS pedidos_eliminacao,

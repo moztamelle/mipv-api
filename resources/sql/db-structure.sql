@@ -423,3 +423,12 @@ DO $$ BEGIN
   END IF;
 END $$;
 
+-- Batismo: em vez da data, só se é batizado (TRUE), não (FALSE) ou não indicado (NULL).
+-- Na primeira vez, quem tinha data de batismo fica batizado. A coluna data_batismo fica, mas já não se usa.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'pessoas' AND column_name = 'batizado') THEN
+    ALTER TABLE pessoas ADD COLUMN batizado BOOLEAN;
+    UPDATE pessoas SET batizado = TRUE WHERE data_batismo IS NOT NULL;
+  END IF;
+END $$;
+

@@ -1,4 +1,4 @@
-import { boolean, date, number, object, string } from 'yup'
+import { boolean, date, mixed, number, object, string } from 'yup'
 import { isValidEmailOrPhone, isValidPhone } from '../utils/phone'
 
 /** Senha: pelo menos 6 caracteres de qualquer tipo, até 24 (regra do meuevento-api). */
@@ -63,7 +63,9 @@ export const pessoaFields = {
   estado_civil: string()
     .nullable()
     .test('estado_civil', 'Estado civil inválido.', (value) => !value || (ESTADOS_CIVIS as readonly string[]).includes(value)),
-  data_batismo: optionalDate('data de batismo'),
+  batizado: mixed()
+    .nullable()
+    .test('batizado', 'Indique se é batizado: sim ou não.', (v) => v === undefined || v === null || v === '' || [true, false, 'true', 'false', 'SIM', 'NAO'].includes(v as never)),
   nivel_academico: string()
     .nullable()
     .test('nivel_academico', 'Nível académico inválido.', (value) => !value || (NIVEIS_ACADEMICOS as readonly string[]).includes(value)),

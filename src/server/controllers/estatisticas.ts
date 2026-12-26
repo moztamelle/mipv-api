@@ -4,7 +4,9 @@ import db from '../database/connection'
 import { OCUPADAS_SQL } from '../database/queries/eventos'
 
 const FILIAL = '($<filial> = 0 OR p.filial_id = $<filial>)'
-const ACTIVOS = `p.estado = 'ATIVO' AND ${FILIAL}`
+// Quem tem a conta por confirmar (registo a meio) não conta como membro
+const NAO_PENDENTE = "NOT EXISTS (SELECT 1 FROM contas cp WHERE cp.pessoa_id = p.id AND cp.status = 'PENDENTE')"
+const ACTIVOS = `p.estado = 'ATIVO' AND ${FILIAL} AND ${NAO_PENDENTE}`
 const MEMBROS = "count(*) FILTER (WHERE p.tipo = 'MEMBRO')::int AS membros"
 const TUTELADOS = "count(*) FILTER (WHERE p.tipo = 'DEPENDENTE')::int AS tutelados"
 const SERVE = "EXISTS (SELECT 1 FROM servicos s WHERE s.pessoa_id = p.id AND s.estado = 'VALIDADO')"
@@ -27,25 +29,25 @@ export const statistics = async (req: Request, res: Response) => {
          count(*) FILTER (WHERE p.estado = 'ATIVO' AND p.tipo = 'MEMBRO' AND c.id IS NOT NULL)::int AS com_conta,
          count(*) FILTER (WHERE p.estado = 'ATIVO' AND p.tipo = 'MEMBRO' AND c.id IS NULL)::int AS sem_conta,
          count(*) FILTER (WHERE p.estado = 'ATIVO' AND p.tipo = 'MEMBRO' AND ${SERVE})::int AS servem,
-         count(*) FILTER (WHERE p.estado = 'ATIVO' AND p.tipo = 'MEMBRO' AND p.data_batismo IS NOT NULL)::int AS batizados,
+         count(*) FILTER (WHERE p.estado = 'ATIVO' AND p.tipo = 'MEMBRO' AND p.batizado)::int AS batizados,
          count(*) FILTER (WHERE p.estado = 'ATIVO' AND EXISTS (SELECT 1 FROM relacoes_familiares r JOIN pessoas d ON d.id = r.dependente_id
            WHERE r.responsavel_id = p.id AND r.confirmada AND d.estado = 'ATIVO' AND d.tipo = 'DEPENDENTE'))::int AS responsaveis,
          count(*) FILTER (WHERE p.estado = 'INATIVO' AND p.tipo = 'MEMBRO')::int AS inativos,
          count(*) FILTER (WHERE p.estado = 'ATIVO' AND p.filial_id IS NULL)::int AS sem_filial
-       FROM pessoas p LEFT JOIN contas c ON c.pessoa_id = p.id WHERE ${FILIAL}`,
+       FROM pessoas p LEFT JOIN contas c ON c.pessoa_id = p.id WHERE ${FILIAL} AND c.status IS DISTINCT FROM 'PENDENTE'`,
       params
     ),
     // Todos os anos desde o primeiro registo da igreja, mesmo os que ficaram a zero
     db.any(
       `SELECT a.ano, ${MEMBROS}, ${TUTELADOS}
        FROM generate_series((SELECT COALESCE(min(date_part('year', criado_em)), $<actual>)::int FROM pessoas), $<actual>) AS a(ano)
-       LEFT JOIN pessoas p ON date_part('year', p.criado_em) = a.ano AND ${FILIAL}
+       LEFT JOIN pessoas p ON date_part('year', p.criado_em) = a.ano AND ${FILIAL} AND ${NAO_PENDENTE}
        GROUP BY a.ano ORDER BY a.ano`,
       { ...params, actual }
     ),
     db.any(
       `SELECT m.mes, ${MEMBROS}, ${TUTELADOS} FROM generate_series(1, 12) AS m(mes)
-       LEFT JOIN pessoas p ON date_part('year', p.criado_em) = $<ano> AND date_part('month', p.criado_em) = m.mes AND ${FILIAL}
+       LEFT JOIN pessoas p ON date_part('year', p.criado_em) = $<ano> AND date_part('month', p.criado_em) = m.mes AND ${FILIAL} AND ${NAO_PENDENTE}
        GROUP BY m.mes ORDER BY m.mes`,
       params
     ),
@@ -71,7 +73,7 @@ export const statistics = async (req: Request, res: Response) => {
     ),
     db.any(
       `SELECT f.id, f.nome, count(p.id)::int AS total FROM filiais f
-       LEFT JOIN pessoas p ON p.filial_id = f.id AND p.estado = 'ATIVO'
+       LEFT JOIN pessoas p ON p.filial_id = f.id AND p.estado = 'ATIVO' AND ${NAO_PENDENTE}
        WHERE f.estado = 'ATIVA' OR p.id IS NOT NULL GROUP BY f.id ORDER BY total DESC, f.nome`
     ),
     db.any(

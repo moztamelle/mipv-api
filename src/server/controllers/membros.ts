@@ -6,7 +6,7 @@ import { sessionUser } from '../authentication/middlewares'
 import db from '../database/connection'
 import { pageParams, paginated } from '../database/pagination'
 import { anonymizeParticipations } from '../database/queries/eventos'
-import pessoaDB, { formacaoFields, PESSOA_COLUMNS } from '../database/queries/pessoas'
+import pessoaDB, { formacaoFields, PESSOA_COLUMNS, simNao } from '../database/queries/pessoas'
 import { audit } from '../utils/audit'
 import { normalizeEmailOrPhone, normalizePhone } from '../utils/phone'
 import { deleteFile, saveImage } from '../utils/storage/storage'
@@ -21,7 +21,7 @@ const LIST_COLUMNS = `${PESSOA_COLUMNS}, c.login, c.papel, c.status AS conta_sta
 
 /**
  * GET /api/membros (admin) — pesquisa e filtros: q, filial_id, departamento_id, serve (1|0), sexo,
- * idade_min, idade_max, bairro, conta (com|sem), estado (ATIVO|INATIVO), tipo (MEMBRO|DEPENDENTE),
+ * idade_min, idade_max, bairro, conta (com|sem|pendente), estado (ATIVO|INATIVO), tipo (MEMBRO|DEPENDENTE),
  * membresia (1|0: confirmou ou não a Prova de Membresia).
  */
 export const list = async (req: Request, res: Response) => {
@@ -39,7 +39,9 @@ export const list = async (req: Request, res: Response) => {
        AND ($<bairro> = '' OR p.morada ILIKE '%' || $<bairro> || '%')
        AND ($<idade_min> < 0 OR date_part('year', age(p.data_nascimento)) >= $<idade_min>)
        AND ($<idade_max> < 0 OR date_part('year', age(p.data_nascimento)) <= $<idade_max>)
-       AND ($<conta> = '' OR ($<conta> = 'com') = (c.id IS NOT NULL))
+       -- Contas por confirmar (registo a meio) não contam como membros: só aparecem com conta=pendente
+       AND (CASE WHEN $<conta> = 'pendente' THEN c.status = 'PENDENTE' ELSE c.status IS DISTINCT FROM 'PENDENTE' END)
+       AND ($<conta> NOT IN ('com', 'sem') OR ($<conta> = 'com') = (c.id IS NOT NULL))
        AND ($<departamento_id> = 0 OR EXISTS (SELECT 1 FROM servicos s WHERE s.pessoa_id = p.id
              AND s.departamento_id = $<departamento_id> AND s.estado = 'VALIDADO'))
        AND ($<membresia> = '' OR ($<membresia> = '1') = p.membresia)
@@ -55,7 +57,7 @@ export const list = async (req: Request, res: Response) => {
       bairro: String(q.bairro ?? '').trim(),
       idade_min: q.idade_min !== undefined && q.idade_min !== '' ? Number(q.idade_min) : -1,
       idade_max: q.idade_max !== undefined && q.idade_max !== '' ? Number(q.idade_max) : -1,
-      conta: ['com', 'sem'].includes(String(q.conta)) ? String(q.conta) : '',
+      conta: ['com', 'sem', 'pendente'].includes(String(q.conta)) ? String(q.conta) : '',
       departamento_id: Number(q.departamento_id) || 0,
       membresia: ['1', '0'].includes(String(q.membresia)) ? String(q.membresia) : '',
       serve: ['1', '0'].includes(String(q.serve)) ? String(q.serve) : '',
@@ -134,7 +136,7 @@ const membroFields = async (body: any) => ({
   data_nascimento: body.data_nascimento || null,
   morada: body.morada || null,
   estado_civil: body.estado_civil || null,
-  data_batismo: body.data_batismo || null,
+  batizado: simNao(body.batizado),
   observacoes: body.observacoes || null,
 })
 
@@ -151,9 +153,9 @@ export const create = async (req: Request, res: Response) => {
 
   const id = await db.tx(async (t) => {
     const row = await t.one(
-      `INSERT INTO pessoas (nome, filial_id, sexo, data_nascimento, morada, estado_civil, data_batismo, observacoes,
+      `INSERT INTO pessoas (nome, filial_id, sexo, data_nascimento, morada, estado_civil, batizado, observacoes,
          nivel_academico, ocupacao, area_atuacao, telemovel, email, tipo, criado_por)
-       VALUES ($<nome>, $<filial_id>, $<sexo>, $<data_nascimento>, $<morada>, $<estado_civil>, $<data_batismo>,
+       VALUES ($<nome>, $<filial_id>, $<sexo>, $<data_nascimento>, $<morada>, $<estado_civil>, $<batizado>,
          $<observacoes>, $<nivel_academico>, $<ocupacao>, $<area_atuacao>, $<telemovel>, $<email>, 'MEMBRO', $<criado_por>) RETURNING id`,
       { ...fields, ...formacaoFields(req.body), ...contacts, criado_por: user.pessoa_id }
     )
@@ -201,7 +203,7 @@ export const update = async (req: Request, res: Response) => {
   }
   await db.none(
     `UPDATE pessoas SET nome = $<nome>, filial_id = $<filial_id>, sexo = $<sexo>, data_nascimento = $<data_nascimento>,
-       morada = $<morada>, estado_civil = $<estado_civil>, data_batismo = $<data_batismo>, observacoes = $<observacoes>,
+       morada = $<morada>, estado_civil = $<estado_civil>, batizado = $<batizado>, observacoes = $<observacoes>,
        nivel_academico = $<nivel_academico>, ocupacao = $<ocupacao>, area_atuacao = $<area_atuacao>,
        telemovel = $<telemovel>, email = $<email>
      WHERE id = $<id>`,
